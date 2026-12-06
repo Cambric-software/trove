@@ -47,9 +47,44 @@ jobs:
       - run: npm ci
       - run: npm run test
         env:
-          # All secrets empty — tests run in demo mode
+          # All secrets empty — JS/TS unit tests run in demo mode, no DB needed
           NEXT_PUBLIC_SUPABASE_URL: ''
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ''
+          NEXT_PUBLIC_CDN_IMAGE_HOST: ''
+
+  sql-tests:
+    name: SQL Function Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      # Install the Supabase CLI
+      - name: Install Supabase CLI
+        run: |
+          curl -sSL https://github.com/supabase/cli/releases/latest/download/supabase_linux_amd64.tar.gz \
+            | tar -xz -C /usr/local/bin
+      # Start local Supabase (Postgres in Docker)
+      - name: Start Supabase
+        run: supabase start --workdir supabase
+      # Apply migrations against the local instance
+      - name: Apply migrations
+        run: supabase db push --workdir supabase
+      # Run only the SQL-focused Vitest project
+      - name: Run SQL function tests
+        run: npm run test:sql
+        env:
+          # Local Supabase credentials (always the same defaults)
+          NEXT_PUBLIC_SUPABASE_URL: 'http://localhost:54321'
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRFA0NiK7kyqd7bGaQmQpMgOoHZTpBBynq6_bFM6oCo'
+          SUPABASE_SERVICE_ROLE_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hj04zWl196z2-SBc0'
+      # Always stop Supabase to free Docker resources
+      - name: Stop Supabase
+        if: always()
+        run: supabase stop --workdir supabase
 
   build:
     name: Build
@@ -67,6 +102,7 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ''
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ''
           NEXT_PUBLIC_SITE_URL: 'http://localhost:3000'
+          NEXT_PUBLIC_CDN_IMAGE_HOST: ''
       - uses: actions/upload-artifact@v4
         with:
           name: next-build
@@ -94,6 +130,7 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ''
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ''
           NEXT_PUBLIC_SITE_URL: 'http://localhost:3000'
+          NEXT_PUBLIC_CDN_IMAGE_HOST: ''
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -122,3 +159,4 @@ jobs:
           LHCI_GITHUB_APP_TOKEN: ${{ secrets.LHCI_GITHUB_APP_TOKEN }}
           NEXT_PUBLIC_SUPABASE_URL: ''
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ''
+          NEXT_PUBLIC_CDN_IMAGE_HOST: ''
