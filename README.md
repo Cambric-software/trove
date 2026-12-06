@@ -4,6 +4,8 @@
 
 Customers pay upfront for a product. When enough units are paid, Trove places the factory order. If the minimum isn't reached by the deadline, every customer is refunded automatically. No inventory, no risk.
 
+> **Status:** Phase 1 (Foundation) complete — the app runs locally with every secret empty (demo mode), bilingual (Arabic RTL / English LTR), with lint, typecheck, 28 unit tests, and 9 e2e tests green in CI.
+
 ---
 
 ## Quick Start
@@ -96,7 +98,7 @@ An unobtrusive banner in the admin panel shows which integrations are mocked.
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 | Foundation: Next.js, Tailwind, i18n, Supabase, env, CI | 🔲 |
+| 1 | Foundation: Next.js, Tailwind, i18n, Supabase, env, CI | ✅ |
 | 2 | Data and rules: migrations, RLS, Postgres functions, seed data | 🔲 |
 | 3 | Design system and shell: layout, navigation, component library | 🔲 |
 | 4 | Catalog and discovery: categories, search, browse, campaign page | 🔲 |
