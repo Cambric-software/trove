@@ -1,0 +1,34 @@
+# ─── Secrets ─────────────────────────────────────────────────────────────────
+.env.local
+.env.*.local
+*.pem
+*.key
+*.secret
+
+# ─── Node ─────────────────────────────────────────────────────────────────────
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# ─── Next.js ─────────────────────────────────────────────────────────────────
+.next/
+out/
+build/
+
+# ─── Testing ─────────────────────────────────────────────────────────────────
+coverage/
+playwright-report/
+test-results/
+.playwright/
+
+# ─── Misc ─────────────────────────────────────────────────────────────────────
+.DS_Store
+*.tgz
+.vercel
+.turbo
+
+# ─── Supabase ─────────────────────────────────────────────────────────────────
+supabase/.branches/
+supabase/.temp/
