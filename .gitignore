@@ -23,6 +23,7 @@ tsconfig.tsbuildinfo
 coverage/
 playwright-report/
 test-results/
+test-results-*/
 .playwright/
 
 # ─── Misc ─────────────────────────────────────────────────────────────────────

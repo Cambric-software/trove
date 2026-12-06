@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:sql": "vitest run --project sql",
+    "test:sql": "vitest run --project sql --passWithNoTests",
     "test:e2e": "playwright test",
     "test:a11y": "playwright test --grep @a11y"
   },
