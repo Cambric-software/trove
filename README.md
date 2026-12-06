@@ -24,7 +24,7 @@ The app runs at [http://localhost:3000](http://localhost:3000) with mocked payme
 
 | Concern | Technology |
 |---|---|
-| Framework | Next.js 14 App Router + React Server Components |
+| Framework | Next.js 16 App Router + React Server Components |
 | Language | TypeScript strict |
 | Styling | Tailwind CSS + shadcn/ui + Radix UI |
 | i18n | next-intl — Arabic (RTL, default) + English (LTR) |
@@ -55,7 +55,7 @@ tests/             Unit and e2e tests
 docs/              Architecture and migration notes
 ```
 
-See [`.kiro/steering/structure.md`](.kiro/steering/structure.md) for the full map.
+See [`docs/structure.md`](docs/structure.md) for the full map.
 
 ---
 
