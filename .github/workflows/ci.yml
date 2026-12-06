@@ -125,7 +125,7 @@ jobs:
     # Official Playwright image: browsers and system dependencies are
     # preinstalled, so no `playwright install` step is needed.
     container:
-      image: mcr.microsoft.com/playwright:v1.52.0-noble
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
       options: --user 1001
     needs: build
     steps:
