@@ -16,9 +16,10 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   projects: [
-    // All three viewports run on Chromium (headless shell). Mobile/touch
-    // emulation via isMobile + hasTouch. WebKit variants can be added
-    // later; they require `npx playwright install webkit`.
+    // All three viewports run on the bundled Chromium headless shell
+    // (installed with `npx playwright install chromium`). Device presets
+    // like "Desktop Chrome" demand the branded Chrome binary, which is
+    // not present on CI runners.
     {
       name: "mobile",
       use: {
@@ -29,14 +30,14 @@ export default defineConfig({
     {
       name: "tablet",
       use: {
-        ...devices["Desktop Chrome"],
+        browserName: "chromium",
         viewport: { width: 768, height: 1024 },
       },
     },
     {
       name: "desktop",
       use: {
-        ...devices["Desktop Chrome"],
+        browserName: "chromium",
         viewport: { width: 1440, height: 900 },
       },
     },
