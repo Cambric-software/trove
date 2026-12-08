@@ -1,4 +1,4 @@
-/**
+﻿/**
  * SQL function tests.
  *
  * Run with:  npm run test:sql
@@ -21,7 +21,7 @@ afterAll(async () => {
   await sql.end();
 });
 
-// ─── Helpers ────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 async function newPayment(opts: {
   profileId: string;
@@ -57,7 +57,7 @@ async function newPayment(opts: {
   return { paymentId, orderId };
 }
 
-// ─── mark_payment_paid ──────────────────────────────────────────────────────
+// â”€â”€â”€ mark_payment_paid â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 describe("mark_payment_paid", () => {
   it("marks a pending order as paid and increments campaign paid_units", async () => {
@@ -200,7 +200,7 @@ describe("mark_payment_paid", () => {
 
   it("two concurrent calls crossing the threshold fund exactly once", async () => {
     // sqlA acquires the payments row lock first. sqlB blocks on
-    // `SELECT … FOR UPDATE` until sqlA commits. This serialises both
+    // `SELECT â€¦ FOR UPDATE` until sqlA commits. This serialises both
     // updates and verifies the row-lock prevents double-counting.
     await sql`UPDATE public.campaigns SET paid_units=9, status='open', tiers_settled=false WHERE id=${SEED.campaigns.open}`;
 
@@ -298,7 +298,7 @@ describe("mark_payment_paid", () => {
   });
 });
 
-// ─── close_expired_campaigns ────────────────────────────────────────────────
+// â”€â”€â”€ close_expired_campaigns â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 describe("close_expired_campaigns", () => {
   it("closes a funded campaign past its deadline", async () => {
@@ -397,7 +397,7 @@ describe("close_expired_campaigns", () => {
   });
 });
 
-// ─── cancel_order_by_customer ───────────────────────────────────────────────
+// â”€â”€â”€ cancel_order_by_customer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 describe("cancel_order_by_customer", () => {
   it("cancels a paid order on an open campaign and decrements units", async () => {
@@ -421,7 +421,7 @@ describe("cancel_order_by_customer", () => {
       VALUES (${ord[0].id}, ${SEED.variants.teeMBlack}, 1, 37900, 37900)`;
 
     // Set the acting user via unsafe to avoid the $1 parameter restriction.
-    await sql.unsafe(`SET LOCAL "request.jwt.claim.sub" = '${SEED.users.customer1}'`);
+    await sql.unsafe(`SET "request.jwt.claim.sub" = '${SEED.users.customer1}'`);
     const result: unknown = await callFn(sql, `public.cancel_order_by_customer('${ord[0].id}')`);
     await sql.unsafe(`RESET "request.jwt.claim.sub"`);
 
@@ -448,7 +448,7 @@ describe("cancel_order_by_customer", () => {
          59900, 3500, 63400, now() + interval '30 minutes')
       RETURNING id`;
 
-    await sql.unsafe(`SET LOCAL "request.jwt.claim.sub" = '${SEED.users.customer1}'`);
+    await sql.unsafe(`SET "request.jwt.claim.sub" = '${SEED.users.customer1}'`);
     const result: unknown = await callFn(sql, `public.cancel_order_by_customer('${ord[0].id}')`);
     await sql.unsafe(`RESET "request.jwt.claim.sub"`);
 
@@ -480,7 +480,7 @@ describe("cancel_order_by_customer", () => {
       INSERT INTO public.coupon_redemptions (coupon_id, profile_id, order_id, status)
       VALUES (${SEED.coupons.welcome10}, ${SEED.users.customer1}, ${ord[0].id}, 'reserved')`;
 
-    await sql.unsafe(`SET LOCAL "request.jwt.claim.sub" = '${SEED.users.customer1}'`);
+    await sql.unsafe(`SET "request.jwt.claim.sub" = '${SEED.users.customer1}'`);
     await callFn(sql, `public.cancel_order_by_customer('${ord[0].id}')`);
     await sql.unsafe(`RESET "request.jwt.claim.sub"`);
 
@@ -490,11 +490,11 @@ describe("cancel_order_by_customer", () => {
   });
 });
 
-// ─── apply_coupon ───────────────────────────────────────────────────────────
+// â”€â”€â”€ apply_coupon â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 describe("apply_coupon", () => {
   it("returns a valid percentage discount", async () => {
-    // Use customer3 — fresh user with no prior redemptions.
+    // Use customer3 â€” fresh user with no prior redemptions.
     const result: unknown = await callFn(
       sql,
       `public.apply_coupon('WELCOME10', '${SEED.users.customer3}', 50000, ARRAY['${SEED.campaigns.open}']::uuid[])`,
@@ -613,14 +613,14 @@ describe("apply_coupon", () => {
          now() - interval '1 day', now() + interval '7 days')
       RETURNING id`;
 
-    // Open campaign (product in apparel) → should succeed.
+    // Open campaign (product in apparel) â†’ should succeed.
     const ok: unknown = await callFn(
       sql,
       `public.apply_coupon('CATSCOPE_TEST', '${SEED.users.customer3}', 50000, ARRAY['${SEED.campaigns.open}']::uuid[])`,
     );
     expect((ok as { ok: boolean }).ok).toBe(true);
 
-    // Funded campaign uses product 7 (electronics) → should fail.
+    // Funded campaign uses product 7 (electronics) â†’ should fail.
     const fail: unknown = await callFn(
       sql,
       `public.apply_coupon('CATSCOPE_TEST', '${SEED.users.customer3}', 50000, ARRAY['${SEED.campaigns.funded}']::uuid[])`,
@@ -633,7 +633,7 @@ describe("apply_coupon", () => {
   });
 });
 
-// ─── wallet functions ────────────────────────────────────────────────────────
+// â”€â”€â”€ wallet functions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 describe("wallet functions", () => {
   it("credits the wallet and updates the balance", async () => {
@@ -641,7 +641,7 @@ describe("wallet functions", () => {
       SELECT wallet_balance FROM public.profiles WHERE id = ${SEED.users.customer2}`;
 
     await callFn(sql,
-      `public.wallet_credit('${SEED.users.customer2}', 10000, 'test', null, 'اختبار', 'test')`);
+      `public.wallet_credit('${SEED.users.customer2}', 10000, 'test', null, 'ط§ط®طھط¨ط§ط±', 'test')`);
 
     const after = await sql<{ wallet_balance: string }[]>`
       SELECT wallet_balance FROM public.profiles WHERE id = ${SEED.users.customer2}`;
@@ -674,11 +674,11 @@ describe("wallet functions", () => {
   });
 });
 
-// ─── RLS: profiles column restriction ────────────────────────────────────────
+// â”€â”€â”€ RLS: profiles column restriction â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 describe("RLS: profiles column restriction", () => {
   it("customer cannot change their own role to super_admin", async () => {
-    await sql.unsafe(`SET LOCAL "request.jwt.claim.sub" = '${SEED.users.customer1}'`);
+    await sql.unsafe(`SET "request.jwt.claim.sub" = '${SEED.users.customer1}'`);
     await sql.unsafe(`SET ROLE authenticated`);
 
     let threw = false;
@@ -702,7 +702,7 @@ describe("RLS: profiles column restriction", () => {
   });
 
   it("customer cannot change their own wallet_balance directly", async () => {
-    await sql.unsafe(`SET LOCAL "request.jwt.claim.sub" = '${SEED.users.customer1}'`);
+    await sql.unsafe(`SET "request.jwt.claim.sub" = '${SEED.users.customer1}'`);
     await sql.unsafe(`SET ROLE authenticated`);
 
     let threw = false;
@@ -725,3 +725,347 @@ describe("RLS: profiles column restriction", () => {
     expect(Number(profile.wallet_balance)).not.toBe(9999999);
   });
 });
+
+// â”€â”€â”€ Function permission tests â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// An authenticated user (non-service-role) must be denied EXECUTE on
+// server-only functions. We switch to the `authenticated` role and attempt
+// each call; every one must throw a permission-denied error.
+
+describe("function permissions: authenticated role cannot call server-only functions", () => {
+  async function runAsCustomer(
+    expression: string,
+  ): Promise<{ threw: boolean; code?: string }> {
+    await sql.unsafe(`SET "request.jwt.claim.sub" = '${SEED.users.customer1}'`);
+    await sql.unsafe(`SET ROLE authenticated`);
+    let threw = false;
+    let code: string | undefined;
+    try {
+      await sql.unsafe(`SELECT ${expression}`);
+    } catch (err: unknown) {
+      threw = true;
+      code = (err as { code?: string }).code;
+    } finally {
+      await sql.unsafe(`RESET ROLE`);
+      await sql.unsafe(`RESET "request.jwt.claim.sub"`);
+    }
+    return { threw, code };
+  }
+
+  it("wallet_credit is denied to authenticated users", async () => {
+    const { threw, code } = await runAsCustomer(
+      `public.wallet_credit('${SEED.users.customer1}', 1000, 'test', null, '', '')`,
+    );
+    expect(threw).toBe(true);
+    expect(code).toBe("42501"); // permission_denied
+  });
+
+  it("wallet_spend is denied to authenticated users", async () => {
+    const { threw, code } = await runAsCustomer(
+      `public.wallet_spend('${SEED.users.customer1}', 100, 'test', null, '', '')`,
+    );
+    expect(threw).toBe(true);
+    expect(code).toBe("42501");
+  });
+
+  it("mark_payment_paid is denied to authenticated users", async () => {
+    // Use a dummy UUID â€” the permission check fires before any DB lookup.
+    const dummyId = "00000000-0000-4000-8000-999999999999";
+    const { threw, code } = await runAsCustomer(
+      `public.mark_payment_paid('${dummyId}'::uuid, 'evt_perm_test', null)`,
+    );
+    expect(threw).toBe(true);
+    expect(code).toBe("42501");
+  });
+
+  it("create_full_refund is denied to authenticated users", async () => {
+    const dummyId = "00000000-0000-4000-8000-999999999999";
+    const { threw, code } = await runAsCustomer(
+      `public.create_full_refund('${dummyId}'::uuid, 'admin_cancel')`,
+    );
+    expect(threw).toBe(true);
+    expect(code).toBe("42501");
+  });
+
+  it("close_expired_campaigns is denied to authenticated users", async () => {
+    const { threw, code } = await runAsCustomer(
+      `public.close_expired_campaigns()`,
+    );
+    expect(threw).toBe(true);
+    expect(code).toBe("42501");
+  });
+
+  it("settle_campaign_tiers is denied to authenticated users", async () => {
+    const dummyId = "00000000-0000-4000-8000-999999999999";
+    const { threw, code } = await runAsCustomer(
+      `public.settle_campaign_tiers('${dummyId}'::uuid)`,
+    );
+    expect(threw).toBe(true);
+    expect(code).toBe("42501");
+  });
+});
+
+// â”€â”€â”€ cancel_order_by_customer: ownership enforcement â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+describe("cancel_order_by_customer: ownership enforcement", () => {
+  it("customer cannot cancel another user's order", async () => {
+    // Reset campaign so cancellation would normally be allowed.
+    await sql`UPDATE public.campaigns SET paid_units=6, status='open' WHERE id=${SEED.campaigns.open}`;
+
+    // Create a PAID order owned by customer2 on the OPEN campaign.
+    const pay = await sql<{ id: string }[]>`
+      INSERT INTO public.payments (profile_id, provider, amount_piastres, status)
+      VALUES (${SEED.users.customer2}, 'mock', 41400, 'paid') RETURNING id`;
+
+    const ord = await sql<{ id: string }[]>`
+      INSERT INTO public.orders
+        (campaign_id, profile_id, payment_id, status,
+         subtotal_piastres, shipping_piastres, total_piastres, expires_at)
+      VALUES
+        (${SEED.campaigns.open}, ${SEED.users.customer2}, ${pay[0].id}, 'paid',
+         37900, 3500, 41400, now() + interval '30 minutes')
+      RETURNING id`;
+
+    await sql`INSERT INTO public.order_items
+      (order_id, variant_id, quantity, unit_price_piastres, line_total_piastres)
+      VALUES (${ord[0].id}, ${SEED.variants.teeMBlack}, 1, 37900, 37900)`;
+
+    // Attempt cancellation as customer1 (not the owner).
+    // Use SET (session-level) not SET LOCAL â€” the function runs in
+    // its own implicit transaction and SET LOCAL would be lost.
+    await sql.unsafe(`SET "request.jwt.claim.sub" = '${SEED.users.customer1}'`);
+    let threw = false;
+    let sqlstate: string | undefined;
+    try {
+      await sql.unsafe(
+        `SELECT public.cancel_order_by_customer('${ord[0].id}'::uuid)`,
+      );
+    } catch (err: unknown) {
+      threw = true;
+      sqlstate = (err as { code?: string }).code;
+    } finally {
+      await sql.unsafe(`RESET "request.jwt.claim.sub"`);
+    }
+
+    // The function raises SQLSTATE 42501 for ownership violations.
+    expect(threw).toBe(true);
+    expect(sqlstate).toBe("42501");
+
+    // The order must still be 'paid' â€” not cancelled.
+    const [order] = await sql<{ status: string }[]>`
+      SELECT status FROM public.orders WHERE id = ${ord[0].id}`;
+    expect(order.status).toBe("paid");
+  });
+
+  it("cancel_order_by_customer checks auth.uid() ownership directly", async () => {
+    await sql`UPDATE public.campaigns SET paid_units=6, status='open' WHERE id=${SEED.campaigns.open}`;
+
+    // Order owned by customer2.
+    const pay = await sql<{ id: string }[]>`
+      INSERT INTO public.payments (profile_id, provider, amount_piastres, status)
+      VALUES (${SEED.users.customer2}, 'mock', 41400, 'paid') RETURNING id`;
+
+    const ord = await sql<{ id: string }[]>`
+      INSERT INTO public.orders
+        (campaign_id, profile_id, payment_id, status,
+         subtotal_piastres, shipping_piastres, total_piastres, expires_at)
+      VALUES
+        (${SEED.campaigns.open}, ${SEED.users.customer2}, ${pay[0].id}, 'paid',
+         37900, 3500, 41400, now() + interval '30 minutes')
+      RETURNING id`;
+
+    await sql`INSERT INTO public.order_items
+      (order_id, variant_id, quantity, unit_price_piastres, line_total_piastres)
+      VALUES (${ord[0].id}, ${SEED.variants.teeMBlack}, 1, 37900, 37900)`;
+
+    // Set auth.uid() to customer3 (yet another non-owner).
+    await sql.unsafe(`SET "request.jwt.claim.sub" = '${SEED.users.customer3}'`);
+    let threw = false;
+    let sqlstate: string | undefined;
+    try {
+      await sql.unsafe(
+        `SELECT public.cancel_order_by_customer('${ord[0].id}'::uuid)`,
+      );
+    } catch (err: unknown) {
+      threw = true;
+      sqlstate = (err as { code?: string }).code;
+    } finally {
+      await sql.unsafe(`RESET "request.jwt.claim.sub"`);
+    }
+    expect(threw).toBe(true);
+    expect(sqlstate).toBe("42501");
+  });
+});
+
+// â”€â”€â”€ Immutability: UPDATE, DELETE, TRUNCATE on append-only tables â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+describe("immutable tables: wallet_ledger, payment_events, audit_log", () => {
+  async function tryOp(table: string, op: string): Promise<{ threw: boolean }> {
+    let threw = false;
+    try {
+      if (op === "UPDATE") {
+        // Use a WHERE TRUE so the per-row trigger fires on any existing row.
+        // Every append-only table should have at least one row after resetDb + seed.
+        await sql.unsafe(`UPDATE public.${table} SET created_at = now() WHERE true`);
+      } else if (op === "DELETE") {
+        await sql.unsafe(`DELETE FROM public.${table} WHERE true`);
+      } else if (op === "TRUNCATE") {
+        await sql.unsafe(`TRUNCATE TABLE public.${table}`);
+      }
+    } catch {
+      threw = true;
+    }
+    return { threw };
+  }
+
+  // --- wallet_ledger ---
+  it("wallet_ledger rejects UPDATE", async () => {
+    // Ensure a row exists.
+    await sql`INSERT INTO public.wallet_ledger
+      (profile_id, amount_piastres, type, description_ar, description_en)
+      VALUES (${SEED.users.customer1}, 100, 'credit', 'immut_test', 'immut_test')`;
+
+    const { threw } = await tryOp("wallet_ledger", "UPDATE");
+    expect(threw).toBe(true);
+  });
+
+  it("wallet_ledger rejects DELETE", async () => {
+    await sql`INSERT INTO public.wallet_ledger
+      (profile_id, amount_piastres, type, description_ar, description_en)
+      VALUES (${SEED.users.customer1}, 100, 'credit', 'immut_test', 'immut_test')`;
+
+    const { threw } = await tryOp("wallet_ledger", "DELETE");
+    expect(threw).toBe(true);
+  });
+
+  it("wallet_ledger rejects TRUNCATE", async () => {
+    const { threw } = await tryOp("wallet_ledger", "TRUNCATE");
+    expect(threw).toBe(true);
+  });
+
+  // --- payment_events ---
+  it("payment_events rejects UPDATE", async () => {
+    // Insert a minimal row so the per-row trigger fires.
+    const evtId = `perm_test_upd_pe_${Date.now()}`;
+    await sql.unsafe(
+      `INSERT INTO public.payment_events (provider, provider_event_id, event_type, raw_payload) VALUES ('mock', '${evtId}', 'test', '{}')`,
+    );
+    const { threw } = await tryOp("payment_events", "UPDATE");
+    expect(threw).toBe(true);
+  });
+
+  it("payment_events rejects DELETE", async () => {
+    const evtId = `perm_test_del_pe_${Date.now()}`;
+    await sql.unsafe(
+      `INSERT INTO public.payment_events (provider, provider_event_id, event_type, raw_payload) VALUES ('mock', '${evtId}', 'test', '{}')`,
+    );
+    const { threw } = await tryOp("payment_events", "DELETE");
+    expect(threw).toBe(true);
+  });
+
+  it("payment_events rejects TRUNCATE", async () => {
+    const { threw } = await tryOp("payment_events", "TRUNCATE");
+    expect(threw).toBe(true);
+  });
+
+  // --- audit_log ---
+  it("audit_log rejects UPDATE", async () => {
+    await sql.unsafe(
+      `INSERT INTO public.audit_log (actor_role, action, entity_type) VALUES ('test', 'immut_upd', 'test')`,
+    );
+    const { threw } = await tryOp("audit_log", "UPDATE");
+    expect(threw).toBe(true);
+  });
+
+  it("audit_log rejects DELETE", async () => {
+    await sql.unsafe(
+      `INSERT INTO public.audit_log (actor_role, action, entity_type) VALUES ('test', 'immut_del', 'test')`,
+    );
+    const { threw } = await tryOp("audit_log", "DELETE");
+    expect(threw).toBe(true);
+  });
+
+  it("audit_log rejects TRUNCATE", async () => {
+    const { threw } = await tryOp("audit_log", "TRUNCATE");
+    expect(threw).toBe(true);
+  });
+});
+
+// â”€â”€â”€ Account deletion: anonymise_profile â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+describe("anonymise_profile", () => {
+  it("wipes PII from profiles, keeps all financial rows intact", async () => {
+    // Create a fresh auth user + profile for this test so we don't
+    // corrupt the seed users.
+    const profileId = "00000001-0000-4000-9999-000000000099";
+    await sql.unsafe(`
+      INSERT INTO auth.users (id, email, raw_user_meta_data)
+      VALUES ('${profileId}', 'delete_me@trove.test', '{"full_name":"Delete Me"}')
+      ON CONFLICT (id) DO NOTHING;
+    `);
+    // Profile is created by the trigger; in case it isn't (conflict), upsert.
+    await sql`
+      INSERT INTO public.profiles (id, email, full_name, referral_code)
+      VALUES (${profileId}, 'delete_me@trove.test', 'Delete Me', 'DELETEME')
+      ON CONFLICT (id) DO NOTHING`;
+
+    // Give the profile a wallet balance via a ledger insert.
+    await callFn(sql,
+      `public.wallet_credit('${profileId}', 5000, 'test', null, '', '')`);
+
+    // Verify the wallet row exists and links to the profile.
+    const [ledgerBefore] = await sql<{ profile_id: string }[]>`
+      SELECT profile_id::text FROM public.wallet_ledger
+      WHERE profile_id = ${profileId}
+      ORDER BY created_at DESC LIMIT 1`;
+    expect(ledgerBefore.profile_id).toBe(profileId);
+
+    // Record the number of wallet_ledger rows before.
+    const [countBefore] = await sql<{ n: string }[]>`
+      SELECT count(*)::text AS n FROM public.wallet_ledger WHERE profile_id = ${profileId}`;
+
+    // Run anonymisation as service role.
+    await callFn(sql, `public.anonymise_profile('${profileId}'::uuid)`);
+
+    // Profile PII must be wiped.
+    const [profile] = await sql<{ full_name: string; email: string; deleted_at: string | null }[]>`
+      SELECT full_name, email, deleted_at::text FROM public.profiles WHERE id = ${profileId}`;
+    expect(profile.full_name).toBe("[deleted]");
+    expect(profile.email).toContain("[deleted-");
+    expect(profile.deleted_at).not.toBeNull();
+
+    // Wallet ledger rows must still be there (not deleted or nulled).
+    const [countAfter] = await sql<{ n: string }[]>`
+      SELECT count(*)::text AS n FROM public.wallet_ledger WHERE profile_id = ${profileId}`;
+    expect(Number(countAfter.n)).toBe(Number(countBefore.n));
+
+    // Addresses must be gone.
+    const addrs = await sql<{ id: string }[]>`
+      SELECT id FROM public.addresses WHERE profile_id = ${profileId}`;
+    expect(addrs.length).toBe(0);
+  });
+
+  it("is idempotent: calling anonymise_profile twice does not throw", async () => {
+    const profileId = "00000001-0000-4000-9999-000000000099";
+    // First call was done in the previous test; second call must be a no-op.
+    let threw = false;
+    try {
+      await callFn(sql, `public.anonymise_profile('${profileId}'::uuid)`);
+    } catch {
+      threw = true;
+    }
+    expect(threw).toBe(false);
+  });
+
+  it("wallet_ledger profile_id FK is SET NULL (not CASCADE) so deleting auth.users keeps ledger rows", async () => {
+    // Verify the FK constraint rule directly from the catalog.
+    const [fk] = await sql<{ delete_rule: string }[]>`
+      SELECT rc.delete_rule
+      FROM information_schema.table_constraints tc
+      JOIN information_schema.referential_constraints rc
+        ON tc.constraint_name = rc.constraint_name
+      WHERE tc.table_name = 'wallet_ledger'
+        AND tc.constraint_type = 'FOREIGN KEY'`;
+    expect(fk.delete_rule).toBe("SET NULL");
+  });
+});
+
