@@ -5,14 +5,19 @@ import path from "path";
 const alias = { "@": path.resolve(__dirname, "./src") };
 
 export default defineConfig({
+  // Root-level plugins and resolve apply to the whole workspace config
+  // but NOT to inline projects (Vitest 5 changed the inheritance model).
   plugins: [react()],
+  resolve: { alias },
   test: {
     globals: true,
-    // No root-level include: all tests belong to exactly one project below.
     projects: [
       {
-        plugins: [react()],
+        // extends: false stops Vitest 5 from inheriting root plugins again
+        // (which caused the "applied multiple times" warning).
+        extends: false,
         resolve: { alias },
+        plugins: [react()],
         test: {
           name: "unit",
           environment: "node",
@@ -24,13 +29,12 @@ export default defineConfig({
         },
       },
       {
-        plugins: [react()],
+        extends: false,
         resolve: { alias },
+        plugins: [react()],
         test: {
           name: "sql",
           environment: "node",
-          // Postgres function tests; require a local Supabase instance
-          // (`supabase start`). Run with: npm run test:sql
           include: ["tests/sql/**/*.test.ts"],
         },
       },
