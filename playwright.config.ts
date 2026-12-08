@@ -2,6 +2,9 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  // Exclude the screenshot spec from automated runs — it is for local
+  // visual review only and writes to the git-ignored screenshots/ folder.
+  testIgnore: ["**/screenshots.spec.ts"],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
