@@ -99,7 +99,7 @@ An unobtrusive banner in the admin panel shows which integrations are mocked.
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Foundation: Next.js, Tailwind, i18n, Supabase, env, CI | ✅ |
-| 2 | Data and rules: migrations, RLS, Postgres functions, seed data | 🔲 |
+| 2 | Data and rules: migrations, RLS, Postgres functions, seed data | ✅ |
 | 3 | Design system and shell: layout, navigation, component library | 🔲 |
 | 4 | Catalog and discovery: categories, search, browse, campaign page | 🔲 |
 | 5 | Cart, checkout, payments: full checkout flow with mock | 🔲 |
