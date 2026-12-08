@@ -11,7 +11,13 @@
     "logout": "Sign Out",
     "login": "Sign In",
     "signup": "Sign Up",
-    "language": "Language"
+    "language": "Language",
+    "about": "About",
+    "howItWorks": "How It Works",
+    "faq": "FAQ",
+    "terms": "Terms",
+    "privacy": "Privacy",
+    "refundPolicy": "Refund Policy"
   },
   "common": {
     "loading": "Loading...",
@@ -19,6 +25,9 @@
     "cancel": "Cancel",
     "confirm": "Confirm",
     "save": "Save",
+    "lightMode": "Switch to light mode",
+    "darkMode": "Switch to dark mode",
+    "skipToContent": "Skip to main content",
     "edit": "Edit",
     "delete": "Delete",
     "close": "Close",
@@ -123,6 +132,21 @@
     "settings": "Settings",
     "content": "Content",
     "reports": "Reports"
+  },
+  "account": {
+    "profile": "Profile",
+    "profileDescription": "Manage your name, email and preferences.",
+    "wallet": "Wallet",
+    "walletBalance": "Available Balance",
+    "walletDescription": "Store credit is credited automatically when campaigns close at a lower tier price or when you use a referral code.",
+    "addresses": "Addresses",
+    "notifications": "Notifications",
+    "deleteAccount": "Delete Account"
+  },
+  "orders": {
+    "noOrders": "No orders yet",
+    "noOrdersDescription": "When you join a campaign and pay, your orders will appear here.",
+    "startShopping": "Start Shopping"
   },
   "maintenance": {
     "title": "We're working on improvements",

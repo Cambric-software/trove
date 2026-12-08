@@ -11,7 +11,13 @@
     "logout": "تسجيل الخروج",
     "login": "تسجيل الدخول",
     "signup": "إنشاء حساب",
-    "language": "اللغة"
+    "language": "اللغة",
+    "about": "عن Trove",
+    "howItWorks": "كيف يعمل؟",
+    "faq": "الأسئلة الشائعة",
+    "terms": "الشروط والأحكام",
+    "privacy": "الخصوصية",
+    "refundPolicy": "سياسة الاسترداد"
   },
   "common": {
     "loading": "جاري التحميل...",
@@ -19,6 +25,9 @@
     "cancel": "إلغاء",
     "confirm": "تأكيد",
     "save": "حفظ",
+    "lightMode": "التحويل إلى الوضع الفاتح",
+    "darkMode": "التحويل إلى الوضع الداكن",
+    "skipToContent": "انتقل إلى المحتوى الرئيسي",
     "edit": "تعديل",
     "delete": "حذف",
     "close": "إغلاق",
@@ -123,6 +132,21 @@
     "settings": "الإعدادات",
     "content": "المحتوى",
     "reports": "التقارير"
+  },
+  "account": {
+    "profile": "الملف الشخصي",
+    "profileDescription": "أدر اسمك وبريدك الإلكتروني وتفضيلاتك.",
+    "wallet": "المحفظة",
+    "walletBalance": "الرصيد المتاح",
+    "walletDescription": "يُضاف رصيد المتجر تلقائياً عند إغلاق الحملات بسعر طبقة أقل أو عند استخدام رمز الإحالة.",
+    "addresses": "العناوين",
+    "notifications": "الإشعارات",
+    "deleteAccount": "حذف الحساب"
+  },
+  "orders": {
+    "noOrders": "لا توجد طلبات بعد",
+    "noOrdersDescription": "عند الانضمام لحملة والدفع، ستظهر طلباتك هنا.",
+    "startShopping": "ابدأ التسوق"
   },
   "maintenance": {
     "title": "نحن نعمل على تحسين الموقع",

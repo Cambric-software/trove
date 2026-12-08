@@ -8,19 +8,58 @@ import { routing } from "@/i18n/routing";
  * Exported as `proxy` (not `middleware`).
  *
  * Responsibilities (in order):
- * 1. Supabase session refresh - keeps auth tokens alive across requests.
- * 2. next-intl locale detection and redirect.
+ * 1. Rate limiting — applied before anything else; requests over limit get 429.
+ * 2. Maintenance mode — public routes redirect to /maintenance when on.
+ * 3. Supabase session refresh — keeps auth tokens alive.
+ * 4. next-intl locale detection and redirect.
  */
 
 const intlMiddleware = createIntlMiddleware(routing);
 
+/** Paths that bypass maintenance mode (health checks, admin, static assets). */
+function isMaintenanceExempt(pathname: string): boolean {
+  return (
+    pathname.startsWith("/api/health") ||
+    pathname.startsWith("/admin") ||
+    pathname.startsWith("/maintenance") ||
+    pathname.startsWith("/_next") ||
+    pathname.startsWith("/favicon")
+  );
+}
+
 export async function proxy(request: NextRequest): Promise<NextResponse> {
+  const { pathname } = request.nextUrl;
+
+  // -- 1. Rate limiting -------------------------------------------------------
+  // The rate-limit module is imported lazily so it only loads when needed.
+  // It is a no-op in demo mode (no UPSTASH_REDIS_URL).
+  const { rateLimit } = await import("@/lib/rate-limit");
+  const rlResult = await rateLimit(request);
+  if (rlResult) return rlResult; // 429 response
+
+  // -- 2. Maintenance mode ----------------------------------------------------
+  // We read the maintenance_mode setting without hitting Supabase on every
+  // request: the value is cached by unstable_cache with a 60 s TTL.
+  if (!isMaintenanceExempt(pathname)) {
+    try {
+      const { getSetting } = await import("@/server/services/settings");
+      const maintenance = await getSetting<boolean>("maintenance_mode", false);
+      if (maintenance) {
+        const url = request.nextUrl.clone();
+        url.pathname = "/maintenance";
+        return NextResponse.rewrite(url);
+      }
+    } catch {
+      // If settings are unavailable, proceed normally.
+    }
+  }
+
+  // -- 3. Supabase session refresh --------------------------------------------
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 
   let response = NextResponse.next({ request });
 
-  // -- 1. Supabase session refresh -----------------------------------------
   if (supabaseUrl && supabaseAnonKey) {
     const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
       cookies: {
@@ -43,7 +82,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     await supabase.auth.getUser();
   }
 
-  // -- 2. next-intl locale detection ----------------------------------------
+  // -- 4. next-intl locale detection ------------------------------------------
   const intlResponse = intlMiddleware(request);
 
   // If intl wants to redirect (unprefixed path), carry over session cookies.
@@ -65,8 +104,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 export const config = {
   matcher: [
     // Match all pathnames except static files, Next internals, and API
-    // routes (API routes don't need locale handling or session cookies
-    // refreshed via redirects).
+    // routes (API routes don't need locale handling).
     "/((?!_next|_vercel|api/|.*\\..*).*)",
   ],
 };

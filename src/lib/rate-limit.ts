@@ -1,121 +1,128 @@
 /**
- * Rate limiting utility.
+ * Rate-limiting module.
  *
- * Uses Upstash Redis when UPSTASH_REDIS_URL is set.
- * Falls back to an in-memory Map for single-process demo mode.
+ * Uses Upstash Redis when UPSTASH_REDIS_URL is configured.
+ * Falls back to an in-memory Map for demo mode (single-process only).
+ *
+ * Returns a 429 NextResponse when the limit is exceeded, or null to continue.
  */
+import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 
-export interface RateLimitResult {
-  success: boolean;
-  remaining: number;
-  reset?: number;
-}
+// ─── Tier configuration ─────────────────────────────────────────────────────
 
-export type RateLimitTier =
-  | "auth"       // 10 req/min
-  | "checkout"   // 5 req/min
-  | "search"     // 60 req/min
-  | "review"     // 5 req/hour
-  | "ticket";    // 3 req/hour
+type Tier = "auth" | "checkout" | "search" | "review" | "ticket" | "default";
 
-interface TierConfig {
-  requests: number;
-  windowMs: number;
-}
-
-const TIER_CONFIG: Record<RateLimitTier, TierConfig> = {
-  auth: { requests: 10, windowMs: 60_000 },
-  checkout: { requests: 5, windowMs: 60_000 },
-  search: { requests: 60, windowMs: 60_000 },
-  review: { requests: 5, windowMs: 3_600_000 },
-  ticket: { requests: 3, windowMs: 3_600_000 },
+const LIMITS: Record<Tier, { requests: number; windowMs: number }> = {
+  auth:     { requests: 10, windowMs: 60_000 },
+  checkout: { requests: 5,  windowMs: 60_000 },
+  search:   { requests: 60, windowMs: 60_000 },
+  review:   { requests: 5,  windowMs: 3_600_000 },
+  ticket:   { requests: 3,  windowMs: 3_600_000 },
+  default:  { requests: 120, windowMs: 60_000 },
 };
 
-// ─── In-memory fallback ────────────────────────────────────────────────────
-
-interface InMemoryEntry {
-  count: number;
-  resetAt: number;
+function getTier(pathname: string): Tier {
+  if (pathname.includes("/api/auth/") || pathname.includes("/login") || pathname.includes("/signup")) return "auth";
+  if (pathname.includes("/checkout")) return "checkout";
+  if (pathname.includes("/search") || pathname.includes("/api/search")) return "search";
+  if (pathname.includes("/api/reviews")) return "review";
+  if (pathname.includes("/api/tickets") || pathname.includes("/contact")) return "ticket";
+  return "default";
 }
 
-const inMemoryStore = new Map<string, InMemoryEntry>();
+// ─── In-memory fallback store ───────────────────────────────────────────────
 
-function inMemoryRateLimit(
-  identifier: string,
-  tier: RateLimitTier
-): RateLimitResult {
-  const { requests, windowMs } = TIER_CONFIG[tier];
-  const key = `${tier}:${identifier}`;
+const memStore = new Map<string, { count: number; resetAt: number }>();
+
+function memLimit(key: string, tier: Tier): boolean {
+  const { requests, windowMs } = LIMITS[tier];
   const now = Date.now();
+  const entry = memStore.get(key);
 
-  const entry = inMemoryStore.get(key);
-
-  if (!entry || now > entry.resetAt) {
-    inMemoryStore.set(key, { count: 1, resetAt: now + windowMs });
-    return { success: true, remaining: requests - 1, reset: now + windowMs };
-  }
-
-  if (entry.count >= requests) {
-    return { success: false, remaining: 0, reset: entry.resetAt };
+  if (!entry || entry.resetAt < now) {
+    memStore.set(key, { count: 1, resetAt: now + windowMs });
+    return false; // not limited
   }
 
   entry.count++;
-  return {
-    success: true,
-    remaining: requests - entry.count,
-    reset: entry.resetAt,
-  };
+  if (entry.count > requests) return true; // limited
+  return false;
 }
 
-// ─── Main rate limit function ──────────────────────────────────────────────
+// ─── Upstash Ratelimit (lazy import) ────────────────────────────────────────
 
-/**
- * Rate limit a request by identifier and tier.
- *
- * @param identifier - IP address, user ID, or other unique token
- * @param tier - Rate limit tier (determines limits)
- */
-export async function rateLimit(
-  identifier: string,
-  tier: RateLimitTier
-): Promise<RateLimitResult> {
-  const redisUrl = process.env.UPSTASH_REDIS_URL;
-  const redisToken = process.env.UPSTASH_REDIS_TOKEN;
+let upstashLimiter: ((key: string, tier: Tier) => Promise<boolean>) | null = null;
 
-  if (!redisUrl || !redisToken) {
-    // Demo mode: use in-memory store
-    return inMemoryRateLimit(identifier, tier);
-  }
+async function getUpstashLimiter() {
+  if (upstashLimiter) return upstashLimiter;
+  if (!process.env.UPSTASH_REDIS_URL || !process.env.UPSTASH_REDIS_TOKEN) return null;
 
   try {
     const { Ratelimit } = await import("@upstash/ratelimit");
     const { Redis } = await import("@upstash/redis");
-
-    const redis = new Redis({ url: redisUrl, token: redisToken });
-    const { requests, windowMs } = TIER_CONFIG[tier];
-
-    const limiter = new Ratelimit({
-      redis,
-      limiter: Ratelimit.slidingWindow(requests, `${windowMs}ms`),
-      prefix: `trove:rl:${tier}`,
+    const redis = new Redis({
+      url: process.env.UPSTASH_REDIS_URL,
+      token: process.env.UPSTASH_REDIS_TOKEN,
     });
 
-    const result = await limiter.limit(identifier);
-    return {
-      success: result.success,
-      remaining: result.remaining,
-      reset: result.reset,
+    const limiters: Record<Tier, InstanceType<typeof Ratelimit>> = {} as Record<Tier, InstanceType<typeof Ratelimit>>;
+    for (const [tier, cfg] of Object.entries(LIMITS) as [Tier, typeof LIMITS[Tier]][]) {
+      limiters[tier] = new Ratelimit({
+        redis,
+        limiter: Ratelimit.slidingWindow(cfg.requests, `${cfg.windowMs}ms`),
+        prefix: `rl:${tier}`,
+      });
+    }
+
+    upstashLimiter = async (key: string, tier: Tier) => {
+      const result = await limiters[tier].limit(key);
+      return !result.success;
     };
+
+    return upstashLimiter;
   } catch {
-    // If Redis fails, fall back to in-memory (fail open to avoid blocking users)
-    return inMemoryRateLimit(identifier, tier);
+    return null;
   }
 }
 
+// ─── Public API ─────────────────────────────────────────────────────────────
+
 /**
- * Returns true when rate limiting is in demo mode (in-memory).
- * Used by DemoBanner to show the production warning.
+ * Returns a 429 NextResponse if the request is rate-limited, or null to allow.
+ * Call this from the proxy before any other processing.
  */
+export async function rateLimit(request: NextRequest): Promise<NextResponse | null> {
+  const { pathname } = request.nextUrl;
+  const tier = getTier(pathname);
+
+  // Key = IP + tier
+  const ip =
+    request.headers.get("x-forwarded-for")?.split(",")[0].trim() ??
+    request.headers.get("x-real-ip") ??
+    "anonymous";
+  const key = `${ip}:${tier}`;
+
+  let limited = false;
+
+  const upstash = await getUpstashLimiter();
+  if (upstash) {
+    limited = await upstash(key, tier);
+  } else {
+    limited = memLimit(key, tier);
+  }
+
+  if (limited) {
+    return new NextResponse("Too Many Requests", {
+      status: 429,
+      headers: { "Retry-After": "60" },
+    });
+  }
+
+  return null;
+}
+
+/** True when running in production with no Redis URL configured. */
 export function isRateLimitInDemoMode(): boolean {
   return (
     process.env.NODE_ENV === "production" &&
