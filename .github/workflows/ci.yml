@@ -73,15 +73,10 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
             echo "supabase/config.toml not found — skipping SQL tests until Phase 2."
           fi
-      # Install the Supabase CLI from GitHub releases
+      # Install the Supabase CLI using the npm package (most reliable in CI)
       - name: Install Supabase CLI
         if: steps.supabase-config.outputs.exists == 'true'
-        run: |
-          SUPABASE_VERSION=$(curl -s https://api.github.com/repos/supabase/cli/releases/latest | grep '"tag_name"' | cut -d'"' -f4)
-          curl -L "https://github.com/supabase/cli/releases/download/${SUPABASE_VERSION}/supabase_linux_amd64.tar.gz" \
-            | tar -xz
-          sudo mv supabase /usr/local/bin/supabase
-          supabase --version
+        run: npm install -g supabase
       # Start local Supabase (Postgres in Docker)
       - name: Start Supabase
         if: steps.supabase-config.outputs.exists == 'true'
