@@ -11,7 +11,7 @@
     "start": "next start",
     "lint": "eslint src --ext .ts,.tsx --max-warnings 0",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --project unit",
     "test:watch": "vitest",
     "test:sql": "vitest run --project sql --passWithNoTests",
     "test:e2e": "playwright test",
