@@ -6,7 +6,8 @@
  *            In CI, Supabase is started via `supabase start`.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { getSql, resetDb, callFn, SEED } from "./helpers";
+import postgresLib from "postgres";
+import { getSql, resetDb, callFn, SEED, DB_URL_DIRECT } from "./helpers";
 import type postgres from "postgres";
 
 let sql: ReturnType<typeof getSql>;
@@ -198,9 +199,13 @@ describe("mark_payment_paid", () => {
   });
 
   it("two concurrent calls crossing the threshold fund exactly once", async () => {
+    // sqlA acquires the payments row lock first. sqlB blocks on
+    // `SELECT … FOR UPDATE` until sqlA commits. This serialises both
+    // updates and verifies the row-lock prevents double-counting.
     await sql`UPDATE public.campaigns SET paid_units=9, status='open', tiers_settled=false WHERE id=${SEED.campaigns.open}`;
 
-    // Use different customers so each order has a unique (payment_id, campaign_id).
+    // Create two separate orders on the open campaign (at paid_units=9),
+    // one per customer. We use the shared connection only for setup.
     const makePayment = async (profileId: string) => {
       const pay = await sql<{ id: string }[]>`
         INSERT INTO public.payments (profile_id, provider, amount_piastres, status)
@@ -220,16 +225,32 @@ describe("mark_payment_paid", () => {
       return paymentId;
     };
 
-    // Set up orders sequentially; fire mark_payment_paid concurrently.
     const idA = await makePayment(SEED.users.customer1);
     const idB = await makePayment(SEED.users.customer2);
     const evtA = `evt_concA_${Date.now()}`;
     const evtB = `evt_concB_${Date.now() + 1}`;
 
-    await Promise.all([
-      callFn(sql, `public.mark_payment_paid('${idA}', '${evtA}')`),
-      callFn(sql, `public.mark_payment_paid('${idB}', '${evtB}')`),
-    ]);
+    // Open two separate database connections so each transaction runs
+    // on its own backend. Both call mark_payment_paid with BEGIN on the
+    // SAME payment-locked row at the same instant.
+    const sqlA = postgresLib(DB_URL_DIRECT, { max: 1, idle_timeout: 10 });
+    const sqlB = postgresLib(DB_URL_DIRECT, { max: 1, idle_timeout: 10 });
+
+    try {
+      // Run both transactions concurrently. sqlA acquires the payments
+      // row lock first; sqlB blocks until sqlA commits, then proceeds.
+      await Promise.all([
+        sqlA.begin(async (txA) => {
+          await txA.unsafe(`SELECT public.mark_payment_paid('${idA}', '${evtA}')`);
+        }),
+        sqlB.begin(async (txB) => {
+          await txB.unsafe(`SELECT public.mark_payment_paid('${idB}', '${evtB}')`);
+        }),
+      ]);
+    } finally {
+      await sqlA.end();
+      await sqlB.end();
+    }
 
     const [campaign] = await sql<{ paid_units: number; status: string }[]>`
       SELECT paid_units, status FROM public.campaigns WHERE id = ${SEED.campaigns.open}`;
@@ -509,6 +530,106 @@ describe("apply_coupon", () => {
     );
     expect((result as { ok: boolean; reason: string }).ok).toBe(false);
     expect((result as { reason: string }).reason).toBe("below_min_order");
+  });
+
+  it("per-user limit: rejects after the limit is consumed", async () => {
+    // WELCOME10 has per_user_limit=1. Insert a 'consumed' redemption
+    // for customer1 manually, then try to apply again.
+    const payRows = await sql<{ id: string }[]>`
+      INSERT INTO public.payments (profile_id, provider, amount_piastres, status)
+      VALUES (${SEED.users.customer1}, 'mock', 41400, 'pending')
+      RETURNING id`;
+    const dummyPaymentId = payRows[0].id;
+
+    const ordRows = await sql<{ id: string }[]>`
+      INSERT INTO public.orders
+        (campaign_id, profile_id, payment_id, status,
+         subtotal_piastres, shipping_piastres, total_piastres, expires_at)
+      VALUES
+        (${SEED.campaigns.open}, ${SEED.users.customer1}, ${dummyPaymentId},
+         'paid', 37900, 3500, 41400, now() + interval '30 minutes')
+      RETURNING id`;
+    const dummyOrderId = ordRows[0].id;
+
+    await sql`
+      INSERT INTO public.coupon_redemptions
+        (coupon_id, profile_id, order_id, status)
+      VALUES
+        (${SEED.coupons.welcome10}, ${SEED.users.customer1},
+         ${dummyOrderId}, 'consumed')`;
+
+    const result: unknown = await callFn(
+      sql,
+      `public.apply_coupon('WELCOME10', '${SEED.users.customer1}', 50000, ARRAY['${SEED.campaigns.open}']::uuid[])`,
+    );
+    expect((result as { ok: boolean }).ok).toBe(false);
+    expect((result as { reason: string }).reason).toBe("per_user_limit_reached");
+  });
+
+  it("campaign scope: succeeds for the right campaign, fails for a different one", async () => {
+    // Create a fresh campaign-scoped coupon pointing at the open campaign.
+    const [coupon] = await sql<{ id: string }[]>`
+      INSERT INTO public.coupons
+        (code, type, value, min_order_piastres, per_user_limit,
+         scope, campaign_id, is_active,
+         starts_at, ends_at)
+      VALUES
+        ('CAMPSCOPE_TEST', 'fixed', 1000, 0, 10,
+         'campaign', ${SEED.campaigns.open}, true,
+         now() - interval '1 day', now() + interval '7 days')
+      RETURNING id`;
+
+    // Should succeed with the correct campaign.
+    const ok: unknown = await callFn(
+      sql,
+      `public.apply_coupon('CAMPSCOPE_TEST', '${SEED.users.customer3}', 50000, ARRAY['${SEED.campaigns.open}']::uuid[])`,
+    );
+    expect((ok as { ok: boolean }).ok).toBe(true);
+
+    // Should fail with a different campaign.
+    const fail: unknown = await callFn(
+      sql,
+      `public.apply_coupon('CAMPSCOPE_TEST', '${SEED.users.customer3}', 50000, ARRAY['${SEED.campaigns.funded}']::uuid[])`,
+    );
+    expect((fail as { ok: boolean }).ok).toBe(false);
+    expect((fail as { reason: string }).reason).toBe("out_of_scope");
+
+    // Clean up.
+    await sql`DELETE FROM public.coupons WHERE id = ${coupon.id}`;
+  });
+
+  it("category scope: succeeds for a campaign in the category, fails for a different category", async () => {
+    // Create a category-scoped coupon for the apparel category.
+    // The open campaign (campaign 3) uses product 3 which is apparel.
+    const apparelCategoryId = "20000000-0000-4000-8000-000000000001";
+    const [coupon] = await sql<{ id: string }[]>`
+      INSERT INTO public.coupons
+        (code, type, value, min_order_piastres, per_user_limit,
+         scope, category_id, is_active,
+         starts_at, ends_at)
+      VALUES
+        ('CATSCOPE_TEST', 'fixed', 1000, 0, 10,
+         'category', ${apparelCategoryId}, true,
+         now() - interval '1 day', now() + interval '7 days')
+      RETURNING id`;
+
+    // Open campaign (product in apparel) → should succeed.
+    const ok: unknown = await callFn(
+      sql,
+      `public.apply_coupon('CATSCOPE_TEST', '${SEED.users.customer3}', 50000, ARRAY['${SEED.campaigns.open}']::uuid[])`,
+    );
+    expect((ok as { ok: boolean }).ok).toBe(true);
+
+    // Funded campaign uses product 7 (electronics) → should fail.
+    const fail: unknown = await callFn(
+      sql,
+      `public.apply_coupon('CATSCOPE_TEST', '${SEED.users.customer3}', 50000, ARRAY['${SEED.campaigns.funded}']::uuid[])`,
+    );
+    expect((fail as { ok: boolean }).ok).toBe(false);
+    expect((fail as { reason: string }).reason).toBe("out_of_scope");
+
+    // Clean up.
+    await sql`DELETE FROM public.coupons WHERE id = ${coupon.id}`;
   });
 });
 

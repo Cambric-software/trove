@@ -10,7 +10,7 @@ import { join, resolve } from "path";
 
 const IS_SUPABASE_LOCAL = process.env.SUPABASE_LOCAL === "true";
 
-const DB_URL_DIRECT =
+export const DB_URL_DIRECT =
   process.env.TEST_DATABASE_URL ??
   "postgresql://postgres@localhost:54329/trove_test";
 
