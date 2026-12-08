@@ -18,33 +18,54 @@ export function getSql() {
 
 const ROOT = resolve(__dirname, "../..");
 
+const IS_SUPABASE_LOCAL = process.env.SUPABASE_LOCAL === "true";
+
 /** Run migrations + seed in order (idempotent — migrations use ON CONFLICT). */
 export async function resetDb(sql: ReturnType<typeof getSql>) {
-  // Drop and recreate the public schema to guarantee a clean state.
-  await sql.unsafe(`
-    DROP SCHEMA IF EXISTS public CASCADE;
-    DROP SCHEMA IF EXISTS auth    CASCADE;
-    CREATE SCHEMA public;
-    CREATE SCHEMA auth;
-    GRANT ALL ON SCHEMA public TO postgres;
-    GRANT USAGE ON SCHEMA public TO PUBLIC;
-  `);
+  if (IS_SUPABASE_LOCAL) {
+    // In CI Supabase local, migrations are applied by `supabase db push`.
+    // We only need to truncate and re-seed. The auth schema is managed
+    // by Supabase and must not be dropped.
+    await sql.unsafe(`
+      DO $$ DECLARE
+        r RECORD;
+      BEGIN
+        FOR r IN (
+          SELECT tablename FROM pg_tables
+          WHERE schemaname = 'public'
+            AND tablename NOT IN ('roles','permissions','role_permissions','site_settings','feature_flags')
+        ) LOOP
+          EXECUTE 'TRUNCATE TABLE public.' || quote_ident(r.tablename) || ' CASCADE';
+        END LOOP;
+      END $$;
+    `);
+  } else {
+    // Plain Postgres: drop and recreate everything for a clean slate.
+    await sql.unsafe(`
+      DROP SCHEMA IF EXISTS public CASCADE;
+      DROP SCHEMA IF EXISTS auth    CASCADE;
+      CREATE SCHEMA public;
+      CREATE SCHEMA auth;
+      GRANT ALL ON SCHEMA public TO postgres;
+      GRANT USAGE ON SCHEMA public TO PUBLIC;
+    `);
 
-  // Bootstrap (creates auth schema objects and roles).
-  const bootstrap = readFileSync(
-    join(ROOT, "tests/sql/_bootstrap.sql"),
-    "utf8",
-  );
-  await sql.unsafe(bootstrap);
+    // Bootstrap (creates auth schema objects and roles).
+    const bootstrap = readFileSync(
+      join(ROOT, "tests/sql/_bootstrap.sql"),
+      "utf8",
+    );
+    await sql.unsafe(bootstrap);
 
-  // Migrations in order.
-  const migDir = join(ROOT, "supabase/migrations");
-  const files = readdirSync(migDir)
-    .filter((f) => f.endsWith(".sql"))
-    .sort();
-  for (const f of files) {
-    const sql_ = readFileSync(join(migDir, f), "utf8");
-    await sql.unsafe(sql_);
+    // Migrations in order.
+    const migDir = join(ROOT, "supabase/migrations");
+    const files = readdirSync(migDir)
+      .filter((f) => f.endsWith(".sql"))
+      .sort();
+    for (const f of files) {
+      const sql_ = readFileSync(join(migDir, f), "utf8");
+      await sql.unsafe(sql_);
+    }
   }
 
   // Seed data in order.
