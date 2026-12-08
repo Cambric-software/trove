@@ -8,17 +8,17 @@ import postgres from "postgres";
 import { readFileSync, readdirSync } from "fs";
 import { join, resolve } from "path";
 
-const DB_URL =
+const IS_SUPABASE_LOCAL = process.env.SUPABASE_LOCAL === "true";
+
+const DB_URL_DIRECT =
   process.env.TEST_DATABASE_URL ??
   "postgresql://postgres@localhost:54329/trove_test";
 
 export function getSql() {
-  return postgres(DB_URL, { max: 5, idle_timeout: 10 });
+  return postgres(DB_URL_DIRECT, { max: 5, idle_timeout: 10 });
 }
 
 const ROOT = resolve(__dirname, "../..");
-
-const IS_SUPABASE_LOCAL = process.env.SUPABASE_LOCAL === "true";
 
 /** Run migrations + seed in order (idempotent — migrations use ON CONFLICT). */
 export async function resetDb(sql: ReturnType<typeof getSql>) {
@@ -26,6 +26,9 @@ export async function resetDb(sql: ReturnType<typeof getSql>) {
     // In CI Supabase local, migrations are applied by `supabase db push`.
     // We only need to truncate and re-seed. The auth schema is managed
     // by Supabase and must not be dropped.
+    // Disable triggers temporarily so the truncate cascade doesn't
+    // double-fire the wallet balance trigger during teardown.
+    await sql.unsafe(`SET session_replication_role = 'replica';`);
     await sql.unsafe(`
       DO $$ DECLARE
         r RECORD;
@@ -33,12 +36,16 @@ export async function resetDb(sql: ReturnType<typeof getSql>) {
         FOR r IN (
           SELECT tablename FROM pg_tables
           WHERE schemaname = 'public'
-            AND tablename NOT IN ('roles','permissions','role_permissions','site_settings','feature_flags')
+            AND tablename NOT IN ('roles','permissions','role_permissions',
+                                  'site_settings','feature_flags','email_templates')
         ) LOOP
           EXECUTE 'TRUNCATE TABLE public.' || quote_ident(r.tablename) || ' CASCADE';
         END LOOP;
       END $$;
     `);
+    await sql.unsafe(`SET session_replication_role = 'origin';`);
+    // Also clear auth.users except super Postgres role (we re-insert them).
+    await sql.unsafe(`TRUNCATE TABLE auth.users CASCADE;`);
   } else {
     // Plain Postgres: drop and recreate everything for a clean slate.
     await sql.unsafe(`
