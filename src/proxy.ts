@@ -8,18 +8,24 @@ import { routing } from "@/i18n/routing";
  * Exported as `proxy` (not `middleware`).
  *
  * Responsibilities (in order):
- * 1. Rate limiting — applied before anything else; requests over limit get 429.
- * 2. Maintenance mode — public routes redirect to /maintenance when on.
- * 3. Supabase session refresh — keeps auth tokens alive.
+ * 1. Rate limiting — applied only to matched paths (see `config.matcher`).
+ *    /api/webhooks/*, /api/cron/*, /api/health, and /admin are excluded
+ *    via the matcher pattern so this function never sees them.
+ * 2. Maintenance mode — public routes rewrite to /maintenance when on.
+ *    /admin, /maintenance itself, /_next, and /favicon are exempt.
+ * 3. Supabase session refresh.
  * 4. next-intl locale detection and redirect.
+ *
+ * Client IP is read from x-forwarded-for (first value), then x-real-ip,
+ * then falls back to "anonymous". Only the rateLimit() function uses it.
  */
 
 const intlMiddleware = createIntlMiddleware(routing);
 
-/** Paths that bypass maintenance mode (health checks, admin, static assets). */
+/** Paths that bypass maintenance mode (admin panel, maintenance page itself,
+ *  Next internals, favicon). /api/* is already excluded by the matcher. */
 function isMaintenanceExempt(pathname: string): boolean {
   return (
-    pathname.startsWith("/api/health") ||
     pathname.startsWith("/admin") ||
     pathname.startsWith("/maintenance") ||
     pathname.startsWith("/_next") ||
@@ -31,15 +37,14 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
 
   // -- 1. Rate limiting -------------------------------------------------------
-  // The rate-limit module is imported lazily so it only loads when needed.
-  // It is a no-op in demo mode (no UPSTASH_REDIS_URL).
+  // Only runs on paths matched by config.matcher (which excludes /api/*,
+  // /_next, _vercel, and static-asset paths). Webhooks, cron, and health
+  // endpoints are therefore never rate-limited.
   const { rateLimit } = await import("@/lib/rate-limit");
   const rlResult = await rateLimit(request);
   if (rlResult) return rlResult; // 429 response
 
   // -- 2. Maintenance mode ----------------------------------------------------
-  // We read the maintenance_mode setting without hitting Supabase on every
-  // request: the value is cached by unstable_cache with a 60 s TTL.
   if (!isMaintenanceExempt(pathname)) {
     try {
       const { getSetting } = await import("@/server/services/settings");
@@ -78,14 +83,12 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
       },
     });
 
-    // Refresh session; tokens are written via the cookie hooks above.
     await supabase.auth.getUser();
   }
 
   // -- 4. next-intl locale detection ------------------------------------------
   const intlResponse = intlMiddleware(request);
 
-  // If intl wants to redirect (unprefixed path), carry over session cookies.
   if (intlResponse.status !== 200) {
     response.cookies.getAll().forEach((cookie) => {
       intlResponse.cookies.set(cookie.name, cookie.value, {
@@ -102,9 +105,18 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 }
 
 export const config = {
+  /**
+   * Matches all public app routes EXCEPT:
+   *   - _next/*         Next.js internals / static assets
+   *   - _vercel/*       Vercel internals
+   *   - api/*           All API routes (webhooks, cron, health, search, etc.)
+   *   - admin/*         Admin panel (handled without locale/rate-limit)
+   *   - Files with an extension (images, fonts, etc.)
+   *
+   * This guarantees /api/webhooks/*, /api/cron/*, /api/health, and /admin
+   * are NEVER touched by rate limiting or maintenance mode rewrites.
+   */
   matcher: [
-    // Match all pathnames except static files, Next internals, and API
-    // routes (API routes don't need locale handling).
-    "/((?!_next|_vercel|api/|.*\\..*).*)",
+    "/((?!_next|_vercel|api/|admin|.*\\..*).*)",
   ],
 };

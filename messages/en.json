@@ -140,8 +140,26 @@
     "walletBalance": "Available Balance",
     "walletDescription": "Store credit is credited automatically when campaigns close at a lower tier price or when you use a referral code.",
     "addresses": "Addresses",
+    "addAddress": "Add Address",
+    "noAddresses": "No saved addresses",
+    "noAddressesDescription": "Add an address to speed up checkout.",
     "notifications": "Notifications",
-    "deleteAccount": "Delete Account"
+    "deleteAccount": "Delete Account",
+    "deleteWarning": "Deleting your account will permanently remove your personal information. This cannot be undone.",
+    "deleteKeepsOrders": "Your order history is kept for financial audit purposes.",
+    "deleteKeepsPayments": "Payment records are retained as required by law.",
+    "deleteRemovesPII": "Your name, email, and phone will be overwritten with placeholder values.",
+    "typeDeleteToConfirm": "Type DELETE to confirm",
+    "deleteIrreversible": "This action is permanent and cannot be undone.",
+    "exportData": "Export My Data"
+  },
+  "notifications": {
+    "orderPaid": "Order confirmed",
+    "campaignFunded": "Campaign reached its goal",
+    "campaignFailed": "Campaign did not reach its goal",
+    "campaignEnding": "Campaign ending soon",
+    "refundIssued": "Refund issued",
+    "saveNote": "Preferences are saved automatically."
   },
   "orders": {
     "noOrders": "No orders yet",
@@ -163,5 +181,14 @@
     "title": "Something Went Wrong",
     "description": "We're sorry, an unexpected error occurred. Please try again.",
     "tryAgain": "Try Again"
+  },
+  "content": {
+    "unavailable": "<p>This page is not yet available.</p>",
+    "about": "<p>Trove brings buyers together to order directly from the factory at a better price. No inventory, no risk — if the minimum isn't reached, everyone is refunded automatically.</p>",
+    "how_it_works": "<ol><li>Pick a product and pay</li><li>When the minimum is reached we order from the factory</li><li>We ship it to you</li><li>If it misses the goal, everyone is refunded automatically</li></ol>",
+    "faq": "<p>Frequently asked questions will appear here.</p>",
+    "terms": "<p>Terms and conditions will appear here.</p>",
+    "privacy": "<p>Privacy policy will appear here.</p>",
+    "refund_policy": "<p>Items are made to order, so change-of-mind returns are not accepted. Defective or wrong items get a full refund or replacement.</p>"
   }
 }

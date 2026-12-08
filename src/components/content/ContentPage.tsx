@@ -1,17 +1,22 @@
 import { createAdminClient } from "@/server/db/client";
+import { sanitizeHtml } from "@/lib/sanitize";
+import { getTranslations } from "next-intl/server";
 
 interface ContentPageProps {
   slug: string;
   locale: string;
   title: string;
-  fallbackAr?: string;
-  fallbackEn?: string;
 }
 
-/** Fetches and renders a CMS content page by slug. */
-export async function ContentPage({
-  slug, locale, title, fallbackAr, fallbackEn,
-}: ContentPageProps) {
+type ContentRow = { body_ar: string; body_en: string };
+
+/**
+ * Fetches and renders a CMS content page by slug.
+ * Falls back to translation-file text when the DB is unavailable.
+ * All HTML is sanitised before rendering.
+ */
+export async function ContentPage({ slug, locale, title }: ContentPageProps) {
+  const t = await getTranslations({ locale, namespace: "content" });
   const db = createAdminClient();
   let body = "";
 
@@ -24,16 +29,15 @@ export async function ContentPage({
       .maybeSingle();
 
     if (data) {
-      body = locale === "ar"
-        ? (data as { body_ar: string }).body_ar
-        : (data as { body_en: string }).body_en;
+      const row = data as ContentRow;
+      body = locale === "ar" ? row.body_ar : row.body_en;
     }
   }
 
+  // Fall back to translation file when DB is not configured or returns nothing.
   if (!body) {
-    body = locale === "ar"
-      ? (fallbackAr ?? "<p>المحتوى غير متاح حالياً.</p>")
-      : (fallbackEn ?? "<p>Content not available yet.</p>");
+    const fallbackKey = slug.replace(/-/g, "_") as Parameters<typeof t>[0];
+    body = t.has(fallbackKey) ? t(fallbackKey) : t("unavailable");
   }
 
   return (
@@ -41,7 +45,8 @@ export async function ContentPage({
       <h1 className="text-3xl font-bold mb-8">{title}</h1>
       <div
         className="prose prose-neutral max-w-none dark:prose-invert"
-        dangerouslySetInnerHTML={{ __html: body }}
+        // sanitizeHtml strips scripts, event handlers, and javascript: URIs.
+        dangerouslySetInnerHTML={{ __html: sanitizeHtml(body) }}
       />
     </article>
   );
