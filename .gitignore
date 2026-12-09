@@ -18,6 +18,8 @@ out/
 build/
 tsconfig.tsbuildinfo
 *.tsbuildinfo
+.next-run.log
+.next-serve.log
 
 # ─── Testing ─────────────────────────────────────────────────────────────────
 coverage/
