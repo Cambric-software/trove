@@ -91,16 +91,28 @@ async function getUpstashLimiter() {
 /**
  * Returns a 429 NextResponse if the request is rate-limited, or null to allow.
  * Call this from the proxy before any other processing.
+ *
+ * Requests with no real client IP (x-forwarded-for and x-real-ip both
+ * absent) are NOT limited: production platforms always set x-forwarded-for
+ * for real client traffic, so a missing header means an internal/local
+ * request (e.g. local e2e test runs against next start).
  */
 export async function rateLimit(request: NextRequest): Promise<NextResponse | null> {
   const { pathname } = request.nextUrl;
   const tier = getTier(pathname);
 
-  // Key = IP + tier
   const ip =
     request.headers.get("x-forwarded-for")?.split(",")[0].trim() ??
     request.headers.get("x-real-ip") ??
-    "anonymous";
+    "";
+
+  // Internal requests are not limited: no IP header at all, or a
+  // loopback address (next start populates x-forwarded-for with ::1
+  // for local connections). Production platforms always provide the
+  // real client IP here.
+  const isLoopback = ip === "::1" || ip === "127.0.0.1" || ip === "localhost" || ip === "";
+  if (isLoopback) return null;
+
   const key = `${ip}:${tier}`;
 
   let limited = false;

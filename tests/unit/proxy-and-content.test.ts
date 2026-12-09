@@ -32,8 +32,13 @@ function extractClientIp(headers: Record<string, string>): string {
   return (
     headers["x-forwarded-for"]?.split(",")[0].trim() ??
     headers["x-real-ip"] ??
-    "anonymous"
+    ""
   );
+}
+
+/** True when the IP should be skipped (internal/loopback request). */
+function isLoopbackIp(ip: string): boolean {
+  return ip === "::1" || ip === "127.0.0.1" || ip === "localhost" || ip === "";
 }
 
 // ─── Proxy matcher tests ─────────────────────────────────────────────────────
@@ -116,9 +121,26 @@ describe("client IP extraction from headers", () => {
     expect(ip).toBe("192.168.1.100");
   });
 
-  it("falls back to 'anonymous' when both headers are absent", () => {
+  it("falls back to empty string when both headers are absent", () => {
     const ip = extractClientIp({});
-    expect(ip).toBe("anonymous");
+    expect(ip).toBe("");
+  });
+
+  it("empty IP means internal request (not limited)", () => {
+    expect(isLoopbackIp(extractClientIp({}))).toBe(true);
+  });
+
+  it("loopback IPv6 (::1) is internal", () => {
+    expect(isLoopbackIp(extractClientIp({ "x-forwarded-for": "::1" }))).toBe(true);
+  });
+
+  it("loopback IPv4 (127.0.0.1) is internal", () => {
+    expect(isLoopbackIp(extractClientIp({ "x-forwarded-for": "127.0.0.1" }))).toBe(true);
+  });
+
+  it("real client IPs are not internal", () => {
+    expect(isLoopbackIp(extractClientIp({ "x-forwarded-for": "41.20.30.40" }))).toBe(false);
+    expect(isLoopbackIp(extractClientIp({ "x-forwarded-for": "1.2.3.4, 5.6.7.8" }))).toBe(false);
   });
 
   it("x-forwarded-for takes precedence over x-real-ip", () => {
@@ -127,6 +149,18 @@ describe("client IP extraction from headers", () => {
       "x-real-ip": "2.2.2.2",
     });
     expect(ip).toBe("1.1.1.1");
+  });
+
+  it("internal requests (no IP headers) are not limited", async () => {
+    // A NextRequest-shaped object with neither header present.
+    const headers = new Headers({});
+    const request = {
+      nextUrl: { pathname: "/ar" },
+      headers,
+    } as unknown as import("next/server").NextRequest;
+    const { rateLimit } = await import("@/lib/rate-limit");
+    const result = await rateLimit(request);
+    expect(result).toBeNull(); // allowed through
   });
 });
 
