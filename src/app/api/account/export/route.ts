@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
+import { rateLimit } from "@/lib/rate-limit";
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { cookies } from "next/headers";
 
@@ -8,6 +9,8 @@ import { cookies } from "next/headers";
  * Phase 9 adds a background job + email delivery for large datasets.
  */
 export async function GET(request: Request) {
+  const limited = await rateLimit(request as Parameters<typeof rateLimit>[0]);
+  if (limited) return limited;
   // locale used in Phase 5 for redirect after export
   const _locale = new URL(request.url).searchParams.get("locale") ?? "ar";
 

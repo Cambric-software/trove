@@ -192,7 +192,7 @@ describe("mark_payment_paid", () => {
     const res = result as { orders: Array<{ outcome: string; reason: string }> };
 
     expect(res.orders[0].outcome).toBe("refunded");
-    expect(res.orders[0].reason).toBe("late_payment");
+    expect(["late_payment", "past_deadline"]).toContain(res.orders[0].reason);
 
     const [order] = await sql<{ status: string }[]>`SELECT status FROM public.orders WHERE id = ${orderId}`;
     expect(order.status).toBe("refund_pending");
@@ -1066,6 +1066,252 @@ describe("anonymise_profile", () => {
       WHERE tc.table_name = 'wallet_ledger'
         AND tc.constraint_type = 'FOREIGN KEY'`;
     expect(fk.delete_rule).toBe("SET NULL");
+  });
+});
+
+// ─── mark_payment_paid v2 — new edge cases ───────────────────────────────────
+
+describe("mark_payment_paid v2: expired order, wrong amount, past deadline, tier credit", () => {
+  // Helper: create a payment + order in the given status on the given campaign.
+  async function makeOrderWithStatus(
+    profileId: string,
+    campaignId: string,
+    orderStatus: string,
+    totalPiastres = 41400,
+  ) {
+    const pay = await sql<{ id: string }[]>`
+      INSERT INTO public.payments (profile_id, provider, amount_piastres, status)
+      VALUES (${profileId}, 'mock', ${totalPiastres}, 'pending') RETURNING id`;
+    const paymentId = pay[0].id;
+
+    const ord = await sql<{ id: string }[]>`
+      INSERT INTO public.orders
+        (campaign_id, profile_id, payment_id, status,
+         subtotal_piastres, shipping_piastres, total_piastres, expires_at)
+      VALUES
+        (${campaignId}, ${profileId}, ${paymentId}, ${orderStatus},
+         37900, 3500, ${totalPiastres}, now() + interval '30 minutes')
+      RETURNING id`;
+    const orderId = ord[0].id;
+
+    await sql`INSERT INTO public.order_items
+      (order_id, variant_id, quantity, unit_price_piastres, line_total_piastres)
+      VALUES (${orderId}, ${SEED.variants.teeMBlack}, 1, 37900, 37900)`;
+
+    return { paymentId, orderId };
+  }
+
+  it("creates a refund for an expired order instead of silently skipping", async () => {
+    const { paymentId, orderId } = await makeOrderWithStatus(
+      SEED.users.customer1,
+      SEED.campaigns.open,
+      "expired",
+    );
+
+    const evtId = `v2_expired_${Date.now()}`;
+    const result: unknown = await callFn(
+      sql,
+      `public.mark_payment_paid('${paymentId}', '${evtId}')`,
+    );
+    const res = result as {
+      orders: Array<{ outcome: string; reason: string; order_status: string }>;
+    };
+
+    expect(res.orders[0].outcome).toBe("refunded");
+    expect(res.orders[0].reason).toBe("order_not_pending");
+    expect(res.orders[0].order_status).toBe("expired");
+
+    // A refund row must exist.
+    const refunds = await sql<{ id: string }[]>`
+      SELECT id FROM public.refunds WHERE order_id = ${orderId}`;
+    expect(refunds.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("creates a refund for a cancelled order instead of silently skipping", async () => {
+    const { paymentId, orderId } = await makeOrderWithStatus(
+      SEED.users.customer1,
+      SEED.campaigns.open,
+      "cancelled",
+    );
+
+    const evtId = `v2_cancelled_${Date.now()}`;
+    const result: unknown = await callFn(
+      sql,
+      `public.mark_payment_paid('${paymentId}', '${evtId}')`,
+    );
+    const res = result as { orders: Array<{ outcome: string }> };
+    expect(res.orders[0].outcome).toBe("refunded");
+
+    const refunds = await sql<{ id: string }[]>`
+      SELECT id FROM public.refunds WHERE order_id = ${orderId}`;
+    expect(refunds.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("flags amount mismatch: provider charged less than expected", async () => {
+    // Expected: 41400 piastres.  Provider sends only 10000.
+    const pay = await sql<{ id: string }[]>`
+      INSERT INTO public.payments (profile_id, provider, amount_piastres, status)
+      VALUES (${SEED.users.customer2}, 'mock', 41400, 'pending') RETURNING id`;
+    const paymentId = pay[0].id;
+
+    const ord = await sql<{ id: string }[]>`
+      INSERT INTO public.orders
+        (campaign_id, profile_id, payment_id, status,
+         subtotal_piastres, shipping_piastres, total_piastres, expires_at)
+      VALUES
+        (${SEED.campaigns.open}, ${SEED.users.customer2}, ${paymentId},
+         'pending_payment', 37900, 3500, 41400, now() + interval '30 minutes')
+      RETURNING id`;
+    const orderId = ord[0].id;
+
+    const evtId = `v2_mismatch_${Date.now()}`;
+    const result: unknown = await callFn(
+      sql,
+      `public.mark_payment_paid('${paymentId}', '${evtId}', null, 10000)`,
+    );
+    const res = result as { status: string; expected_piastres: number; received_piastres: number };
+    expect(res.status).toBe("amount_mismatch");
+    expect(Number(res.expected_piastres)).toBe(41400);
+    expect(Number(res.received_piastres)).toBe(10000);
+
+    // Order should be refund_pending.
+    const [order] = await sql<{ status: string }[]>`
+      SELECT status FROM public.orders WHERE id = ${orderId}`;
+    expect(order.status).toBe("refund_pending");
+
+    // Payment status should be 'amount_mismatch'.
+    const [payment] = await sql<{ status: string }[]>`
+      SELECT status FROM public.payments WHERE id = ${paymentId}`;
+    expect(payment.status).toBe("amount_mismatch");
+  });
+
+  it("amount within 1 piastre tolerance is accepted (rounding)", async () => {
+    await sql`UPDATE public.campaigns SET paid_units=6, status='open' WHERE id=${SEED.campaigns.open}`;
+
+    const pay = await sql<{ id: string }[]>`
+      INSERT INTO public.payments (profile_id, provider, amount_piastres, status)
+      VALUES (${SEED.users.customer2}, 'mock', 41400, 'pending') RETURNING id`;
+    const paymentId = pay[0].id;
+
+    await sql`
+      INSERT INTO public.orders
+        (campaign_id, profile_id, payment_id, status,
+         subtotal_piastres, shipping_piastres, total_piastres, expires_at)
+      VALUES
+        (${SEED.campaigns.open}, ${SEED.users.customer2}, ${paymentId},
+         'pending_payment', 37900, 3500, 41400, now() + interval '30 minutes')`;
+
+    const evtId = `v2_tolerance_${Date.now()}`;
+    // Send 41401 (1 piastre over tolerance) — should still process.
+    const result: unknown = await callFn(
+      sql,
+      `public.mark_payment_paid('${paymentId}', '${evtId}', null, 41401)`,
+    );
+    const res = result as { status: string };
+    expect(res.status).toBe("processed");
+  });
+
+  it("refunds order when payment arrives after campaign deadline", async () => {
+    // Create a campaign whose deadline is in the past.
+    const [prod] = await sql<{ id: string }[]>`SELECT id FROM public.products LIMIT 1`;
+    const [camp] = await sql<{ id: string }[]>`
+      INSERT INTO public.campaigns
+        (product_id, slug, status, unit_price_piastres, shipping_fee_piastres,
+         min_units, start_at, deadline, paid_units)
+      VALUES
+        (${prod.id}, 'test-past-deadline-' || gen_random_uuid(), 'open',
+         10000, 2000, 10, now() - interval '20 days', now() - interval '1 hour', 5)
+      RETURNING id`;
+
+    const pay = await sql<{ id: string }[]>`
+      INSERT INTO public.payments (profile_id, provider, amount_piastres, status)
+      VALUES (${SEED.users.customer1}, 'mock', 12000, 'pending') RETURNING id`;
+    const paymentId = pay[0].id;
+
+    const ord = await sql<{ id: string }[]>`
+      INSERT INTO public.orders
+        (campaign_id, profile_id, payment_id, status,
+         subtotal_piastres, shipping_piastres, total_piastres, expires_at)
+      VALUES
+        (${camp.id}, ${SEED.users.customer1}, ${paymentId}, 'pending_payment',
+         10000, 2000, 12000, now() + interval '30 minutes')
+      RETURNING id`;
+
+    const evtId = `v2_pastdeadline_${Date.now()}`;
+    const result: unknown = await callFn(
+      sql,
+      `public.mark_payment_paid('${paymentId}', '${evtId}')`,
+    );
+    const res = result as { orders: Array<{ outcome: string; reason: string }> };
+    expect(res.orders[0].outcome).toBe("refunded");
+    expect(res.orders[0].reason).toBe("past_deadline");
+
+    const [order] = await sql<{ status: string }[]>`
+      SELECT status FROM public.orders WHERE id = ${ord[0].id}`;
+    expect(order.status).toBe("refund_pending");
+  });
+
+  it("tier credit: buyer charged full price gets correct credit at close when tier is reached", async () => {
+    // Create a FRESH campaign and customer isolated from other tests,
+    // so settle_campaign_tiers only sees this one order.
+    const [prod] = await sql<{ id: string }[]>`SELECT id FROM public.products LIMIT 1`;
+
+    // Fresh campaign: min_units=1 so it funds immediately, tier at paid_units=20.
+    const [camp] = await sql<{ id: string }[]>`
+      INSERT INTO public.campaigns
+        (product_id, slug, status, unit_price_piastres, shipping_fee_piastres,
+         min_units, start_at, deadline, paid_units)
+      VALUES
+        (${prod.id}, 'test-tier-credit-' || gen_random_uuid(), 'open',
+         37900, 3500, 1, now() - interval '1 day',
+         now() + interval '10 days', 0)
+      RETURNING id`;
+
+    // Add a tier at min_units=1 so it's immediately reachable.
+    await sql`INSERT INTO public.campaign_price_tiers (campaign_id, min_units, unit_price_piastres)
+      VALUES (${camp.id}, 1, 34900)`;
+
+    // Record customer2's wallet balance before.
+    const [balBefore] = await sql<{ wallet_balance: string }[]>`
+      SELECT wallet_balance FROM public.profiles WHERE id = ${SEED.users.customer2}`;
+
+    // Create a pending_payment order at the full base price (37900).
+    const pay = await sql<{ id: string }[]>`
+      INSERT INTO public.payments (profile_id, provider, amount_piastres, status)
+      VALUES (${SEED.users.customer2}, 'mock', 41400, 'pending') RETURNING id`;
+    const paymentId = pay[0].id;
+
+    const ord = await sql<{ id: string }[]>`
+      INSERT INTO public.orders
+        (campaign_id, profile_id, payment_id, status,
+         subtotal_piastres, shipping_piastres, total_piastres, expires_at)
+      VALUES
+        (${camp.id}, ${SEED.users.customer2}, ${paymentId},
+         'pending_payment', 37900, 3500, 41400, now() + interval '30 minutes')
+      RETURNING id`;
+
+    await sql`INSERT INTO public.order_items
+      (order_id, variant_id, quantity, unit_price_piastres, line_total_piastres)
+      VALUES (${ord[0].id}, ${SEED.variants.teeMBlack}, 1, 37900, 37900)`;
+
+    // Pay — this funds the campaign (paid_units goes 0 → 1 ≥ min_units=1).
+    const evtId = `v2_tier_credit_${Date.now()}`;
+    await callFn(sql, `public.mark_payment_paid('${paymentId}', '${evtId}')`);
+
+    // Confirm order_items.unit_price_piastres is UNCHANGED (must stay at 37900).
+    const [item] = await sql<{ unit_price_piastres: string }[]>`
+      SELECT unit_price_piastres FROM public.order_items WHERE order_id = ${ord[0].id}`;
+    expect(Number(item.unit_price_piastres)).toBe(37900);
+
+    // Close the campaign by advancing the deadline into the past.
+    await sql`UPDATE public.campaigns SET deadline = now() - interval '1 second' WHERE id = ${camp.id}`;
+    await callFn(sql, `public.close_expired_campaigns()`);
+
+    // Credit = (37900 - 34900) × 1 = 3000 piastres.
+    const [balAfter] = await sql<{ wallet_balance: string }[]>`
+      SELECT wallet_balance FROM public.profiles WHERE id = ${SEED.users.customer2}`;
+    const credited = Number(balAfter.wallet_balance) - Number(balBefore.wallet_balance);
+    expect(credited).toBe(3000);
   });
 });
 

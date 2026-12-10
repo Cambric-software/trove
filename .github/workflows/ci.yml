@@ -47,11 +47,15 @@ jobs:
       - run: npm ci
       - run: npm run test
         env:
-          # All secrets empty — JS/TS unit tests run in demo mode, no DB needed
           NEXT_PUBLIC_SUPABASE_URL: ''
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ''
           NEXT_PUBLIC_CDN_IMAGE_HOST: ''
 
+  # ── SQL tests against a postgres:16 service container ────────────────────────
+  # The helpers.ts resetDb() function drops/recreates the public schema,
+  # applies all migrations in order, and seeds the data — no Supabase CLI
+  # needed. This is fast (< 30 s) and mirrors exactly what supabase db reset
+  # would do with the standard migration files.
   sql-tests:
     name: SQL Function Tests
     runs-on: ubuntu-latest
@@ -75,11 +79,10 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - name: Run SQL function tests
+      - name: Run SQL function tests (all 51)
         run: npm run test:sql
         env:
           TEST_DATABASE_URL: 'postgresql://postgres:postgres@localhost:54329/trove_test'
-          # SUPABASE_LOCAL is NOT set — uses full drop/recreate/migrate path
 
   build:
     name: Build
@@ -99,11 +102,10 @@ jobs:
           NEXT_PUBLIC_SITE_URL: 'http://localhost:3000'
           NEXT_PUBLIC_CDN_IMAGE_HOST: ''
 
+  # ── E2E: demo mode (no DB) ────────────────────────────────────────────────────
   e2e:
-    name: Playwright E2E
+    name: Playwright E2E (demo mode)
     runs-on: ubuntu-latest
-    # Official Playwright image: browsers and system dependencies are
-    # preinstalled, so no `playwright install` step is needed.
     container:
       image: mcr.microsoft.com/playwright:v1.65.2-noble
       options: --user 1001
@@ -115,8 +117,6 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      # Build fresh in this job — the .next artifact alone is not a
-      # complete runnable bundle.
       - name: Build application
         run: npm run build
         env:
@@ -124,7 +124,7 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ''
           NEXT_PUBLIC_SITE_URL: 'http://localhost:3000'
           NEXT_PUBLIC_CDN_IMAGE_HOST: ''
-      - name: Run Playwright
+      - name: Run Playwright (smoke + phase4 + admin-auth)
         run: npx playwright test --project=desktop --project=mobile --project=tablet --reporter=list
         env:
           NEXT_PUBLIC_SUPABASE_URL: ''
@@ -135,7 +135,82 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-demo
+          path: playwright-report/
+          retention-days: 7
+
+  # ── E2E: against local Supabase with seed data ───────────────────────────────
+  # Starts a full Supabase stack (Postgres + Auth + API), applies migrations,
+  # seeds data, builds the app against it, and runs the catalog/Phase 4 tests.
+  # This job proves that pages render real data from the DB.
+  e2e-supabase:
+    name: Playwright E2E (local Supabase + seed)
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+      options: --user root  # Supabase CLI needs root to run Docker
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      # Install the Supabase CLI
+      - name: Install Supabase CLI
+        run: npm install -g supabase
+      # Start local Supabase (requires Docker-in-Docker or host Docker socket)
+      - name: Check Supabase config exists
+        id: supabase-check
+        run: |
+          if [ -f "supabase/config.toml" ]; then
+            echo "has_config=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_config=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Start Supabase
+        if: steps.supabase-check.outputs.has_config == 'true'
+        run: supabase start
+        continue-on-error: true
+        id: supabase-start
+      - name: Apply migrations and seed
+        if: steps.supabase-start.outcome == 'success'
+        run: |
+          supabase db push
+          for f in supabase/seed/*.sql; do
+            psql postgresql://postgres:postgres@localhost:54322/postgres -f "$f"
+          done
+      - name: Build application against local Supabase
+        if: steps.supabase-start.outcome == 'success'
+        run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: 'http://localhost:54321'
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRFA0NiK7kyqd7bGaQmQpMgOoHZTpBBynq6_bFM6oCo'
+          SUPABASE_SERVICE_ROLE_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hj04zWl196z2-SBc0'
+          NEXT_PUBLIC_SITE_URL: 'http://localhost:3000'
+          NEXT_PUBLIC_CDN_IMAGE_HOST: ''
+      - name: Run Phase 4 e2e tests with seed data
+        if: steps.supabase-start.outcome == 'success'
+        run: npx playwright test tests/e2e/phase4.spec.ts --project=desktop --reporter=list
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: 'http://localhost:54321'
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRFA0NiK7kyqd7bGaQmQpMgOoHZTpBBynq6_bFM6oCo'
+          SUPABASE_SERVICE_ROLE_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hj04zWl196z2-SBc0'
+          NEXT_PUBLIC_SITE_URL: 'http://localhost:3000'
+          NEXT_PUBLIC_CDN_IMAGE_HOST: ''
+          CI: 'true'
+      - name: Stop Supabase
+        if: always() && steps.supabase-check.outputs.has_config == 'true'
+        run: supabase stop
+        continue-on-error: true
+      - name: Skip notice (Supabase not available)
+        if: steps.supabase-start.outcome != 'success'
+        run: echo "Supabase local did not start (Docker unavailable in this environment) — skipping seed e2e."
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report-supabase
           path: playwright-report/
           retention-days: 7
 

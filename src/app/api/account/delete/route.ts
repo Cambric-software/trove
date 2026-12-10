@@ -1,4 +1,5 @@
 ﻿import { NextResponse } from "next/server";
+import { rateLimit } from "@/lib/rate-limit";
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { createAdminClient } from "@/server/db/client";
 import { cookies } from "next/headers";
@@ -9,6 +10,8 @@ import { cookies } from "next/headers";
  * Keeps all financial rows intact (orders, payments, wallet ledger).
  */
 export async function POST(request: Request) {
+  const limited = await rateLimit(request as Parameters<typeof rateLimit>[0]);
+  if (limited) return limited;
   const locale = new URL(request.url).searchParams.get("locale") ?? "ar";
 
   const cookieStore = await cookies();
