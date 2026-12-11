@@ -1315,3 +1315,214 @@ describe("mark_payment_paid v2: expired order, wrong amount, past deadline, tier
   });
 });
 
+// ─── Item 2: catch-all permission tests ──────────────────────────────────────
+// For every function in the public schema, anon and authenticated must NOT
+// have EXECUTE unless they are on the allow-list.
+
+describe("function permission catch-all: no anon/authenticated execute except allow-list", () => {
+  // Functions that authenticated IS allowed to call.
+  const AUTHENTICATED_ALLOWLIST = new Set([
+    "cancel_order_by_customer",
+    "apply_coupon",
+    "is_staff",
+    "has_permission",
+    "normalize_arabic",
+    "best_tier_price",
+  ]);
+
+  // Extension functions owned by pg_catalog — these always have public execute.
+  const EXTENSION_FUNCTIONS = new Set([
+    "armor","crypt","dearmor","decrypt","decrypt_iv","digest",
+    "encrypt","encrypt_iv","gen_random_bytes","gen_random_uuid","gen_salt","hmac",
+    "pgp_armor_headers","pgp_key_id",
+    "pgp_pub_decrypt","pgp_pub_decrypt_bytea","pgp_pub_encrypt","pgp_pub_encrypt_bytea",
+    "pgp_sym_decrypt","pgp_sym_decrypt_bytea","pgp_sym_encrypt","pgp_sym_encrypt_bytea",
+    "set_limit","show_limit","show_trgm",
+    "similarity","similarity_dist","similarity_op",
+    "strict_word_similarity","strict_word_similarity_commutator_op",
+    "strict_word_similarity_dist_commutator_op",
+    "strict_word_similarity_dist_op","strict_word_similarity_op",
+    "word_similarity","word_similarity_commutator_op",
+    "word_similarity_dist_commutator_op","word_similarity_dist_op","word_similarity_op",
+    "uuid_generate_v1","uuid_generate_v1mc","uuid_generate_v3",
+    "uuid_generate_v4","uuid_generate_v5",
+    "uuid_nil","uuid_ns_dns","uuid_ns_oid","uuid_ns_url","uuid_ns_x500",
+    "gin_extract_query_trgm","gin_extract_value_trgm",
+    "gin_trgm_consistent","gin_trgm_triconsistent",
+    "gtrgm_compress","gtrgm_consistent","gtrgm_decompress","gtrgm_distance",
+    "gtrgm_in","gtrgm_options","gtrgm_out","gtrgm_penalty","gtrgm_picksplit",
+    "gtrgm_same","gtrgm_union",
+  ]);
+
+  it("no anon has EXECUTE on any Trove function", async () => {
+    const rows = await sql<{ proname: string; has_priv: boolean }[]>`
+      SELECT p.proname,
+             has_function_privilege('anon', p.oid, 'EXECUTE') AS has_priv
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public'`;
+
+    const violations = rows.filter(
+      (r) => r.has_priv && !EXTENSION_FUNCTIONS.has(r.proname),
+    );
+    expect(violations.map((r) => r.proname)).toEqual([]);
+  });
+
+  it("authenticated has EXECUTE only on the allow-list", async () => {
+    const rows = await sql<{ proname: string; has_priv: boolean }[]>`
+      SELECT p.proname,
+             has_function_privilege('authenticated', p.oid, 'EXECUTE') AS has_priv
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public'`;
+
+    const violations = rows.filter(
+      (r) =>
+        r.has_priv &&
+        !EXTENSION_FUNCTIONS.has(r.proname) &&
+        !AUTHENTICATED_ALLOWLIST.has(r.proname),
+    );
+    expect(violations.map((r) => r.proname)).toEqual([]);
+  });
+
+  it("anon calling mark_payment_paid directly gets permission denied", async () => {
+    // Switch to the anon role.
+    await sql.unsafe(`SET ROLE anon`);
+    let threw = false;
+    let code: string | undefined;
+    try {
+      const dummyId = "00000000-0000-4000-8000-000000000001";
+      await sql.unsafe(
+        `SELECT public.mark_payment_paid('${dummyId}'::uuid, 'evt_anon_test', null, null)`,
+      );
+    } catch (err: unknown) {
+      threw = true;
+      code = (err as { code?: string }).code;
+    } finally {
+      await sql.unsafe(`RESET ROLE`);
+    }
+    expect(threw).toBe(true);
+    expect(code).toBe("42501");
+  });
+});
+
+// ─── Item 4: amount_mismatch — refund only received amount ───────────────────
+
+describe("mark_payment_paid v3: amount_mismatch proportional refund", () => {
+  it("refunds only the provider amount (not the full order total)", async () => {
+    // Single order: total = 41400. Provider sends 20000.
+    const pay = await sql<{ id: string }[]>`
+      INSERT INTO public.payments (profile_id, provider, amount_piastres, status)
+      VALUES (${SEED.users.customer1}, 'mock', 41400, 'pending') RETURNING id`;
+    const paymentId = pay[0].id;
+
+    const ord = await sql<{ id: string }[]>`
+      INSERT INTO public.orders
+        (campaign_id, profile_id, payment_id, status,
+         subtotal_piastres, shipping_piastres, total_piastres, expires_at)
+      VALUES
+        (${SEED.campaigns.open}, ${SEED.users.customer1}, ${paymentId},
+         'pending_payment', 37900, 3500, 41400, now() + interval '30 minutes')
+      RETURNING id`;
+
+    const evtId = `v3_mismatch_${Date.now()}`;
+    const result: unknown = await callFn(
+      sql,
+      `public.mark_payment_paid('${paymentId}', '${evtId}', null, 20000)`,
+    );
+    const res = result as {
+      status: string;
+      orders: Array<{ refund_piastres: number }>;
+    };
+
+    expect(res.status).toBe("amount_mismatch");
+    // Refund should be 20000 (what was received), not 41400.
+    expect(Number(res.orders[0].refund_piastres)).toBe(20000);
+
+    // Order must be refund_pending.
+    const [order] = await sql<{ status: string }[]>`
+      SELECT status FROM public.orders WHERE id = ${ord[0].id}`;
+    expect(order.status).toBe("refund_pending");
+
+    // Refund row reason must be 'amount_mismatch'.
+    const [refund] = await sql<{ reason: string; status: string }[]>`
+      SELECT reason, status FROM public.refunds WHERE order_id = ${ord[0].id}`;
+    expect(refund.reason).toBe("amount_mismatch");
+    expect(refund.status).toBe("pending_provider_verification");
+  });
+
+  it("sets expired/cancelled orders to refund_pending during mismatch", async () => {
+    const pay = await sql<{ id: string }[]>`
+      INSERT INTO public.payments (profile_id, provider, amount_piastres, status)
+      VALUES (${SEED.users.customer2}, 'mock', 41400, 'pending') RETURNING id`;
+    const paymentId = pay[0].id;
+
+    // Create an EXPIRED order (not pending_payment) on the payment.
+    const ord = await sql<{ id: string }[]>`
+      INSERT INTO public.orders
+        (campaign_id, profile_id, payment_id, status,
+         subtotal_piastres, shipping_piastres, total_piastres, expires_at)
+      VALUES
+        (${SEED.campaigns.open}, ${SEED.users.customer2}, ${paymentId},
+         'expired', 37900, 3500, 41400, now() - interval '30 minutes')
+      RETURNING id`;
+
+    const evtId = `v3_mismatch_expired_${Date.now()}`;
+    await callFn(sql, `public.mark_payment_paid('${paymentId}', '${evtId}', null, 10000)`);
+
+    // The expired order must be set to refund_pending.
+    const [order] = await sql<{ status: string }[]>`
+      SELECT status FROM public.orders WHERE id = ${ord[0].id}`;
+    expect(order.status).toBe("refund_pending");
+  });
+
+  it("proportional split across two orders on two campaigns", async () => {
+    const [prod] = await sql<{ id: string }[]>`SELECT id FROM public.products LIMIT 1`;
+
+    // Create two separate campaigns so the unique (payment_id, campaign_id) index is not hit.
+    async function makeCamp(): Promise<string> {
+      const [c] = await sql<{ id: string }[]>`
+        INSERT INTO public.campaigns
+          (product_id, slug, status, unit_price_piastres, shipping_fee_piastres,
+           min_units, start_at, deadline, paid_units)
+        VALUES
+          (${prod.id}, 'test-split-' || gen_random_uuid(), 'open',
+           10000, 2000, 1, now() - interval '1 day', now() + interval '10 days', 0)
+        RETURNING id`;
+      return c.id;
+    }
+    const campA = await makeCamp();
+    const campB = await makeCamp();
+
+    // One payment covering orders on both campaigns, equal totals = 24 000.
+    const pay = await sql<{ id: string }[]>`
+      INSERT INTO public.payments (profile_id, provider, amount_piastres, status)
+      VALUES (${SEED.users.customer1}, 'mock', 24000, 'pending') RETURNING id`;
+    const paymentId = pay[0].id;
+
+    for (const campId of [campA, campB]) {
+      await sql`
+        INSERT INTO public.orders
+          (campaign_id, profile_id, payment_id, status,
+           subtotal_piastres, shipping_piastres, total_piastres, expires_at)
+        VALUES
+          (${campId}, ${SEED.users.customer1}, ${paymentId},
+           'pending_payment', 10000, 2000, 12000, now() + interval '30 minutes')`;
+    }
+
+    // Provider sends 12000 instead of 24000.
+    const evtId = `v3_split_${Date.now()}`;
+    const result: unknown = await callFn(
+      sql,
+      `public.mark_payment_paid('${paymentId}', '${evtId}', null, 12000)`,
+    );
+    const res = result as { orders: Array<{ refund_piastres: number }> };
+
+    // Each order: 12000 * 12000 / 24000 = 6000.
+    expect(res.orders).toHaveLength(2);
+    res.orders.forEach((o) => {
+      expect(Number(o.refund_piastres)).toBe(6000);
+    });
+  });
+});
+

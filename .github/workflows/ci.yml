@@ -56,22 +56,13 @@ jobs:
   # applies all migrations in order, and seeds the data — no Supabase CLI
   # needed. This is fast (< 30 s) and mirrors exactly what supabase db reset
   # would do with the standard migration files.
+  # ── SQL tests against real local Supabase ───────────────────────────────────
+  # Uses `supabase start` on ubuntu-latest (has Docker), applies all 36
+  # migrations, runs the seed, then runs all 57 SQL tests.
+  # This job FAILS if Docker or Supabase can't start — no continue-on-error.
   sql-tests:
-    name: SQL Function Tests
+    name: SQL Function Tests (Supabase)
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: trove_test
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-        ports:
-          - 54329:5432
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -79,10 +70,25 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - name: Run SQL function tests (all 51)
+      - name: Install Supabase CLI
+        run: npm install -g supabase
+      - name: Start local Supabase
+        run: supabase start
+      - name: Reset DB and apply migrations
+        run: supabase db reset --debug
+      - name: Apply seed data
+        run: |
+          for f in supabase/seed/*.sql; do
+            psql postgresql://postgres:postgres@localhost:54322/postgres -f "$f" --quiet
+          done
+      - name: Run SQL function tests (all 57)
         run: npm run test:sql
         env:
-          TEST_DATABASE_URL: 'postgresql://postgres:postgres@localhost:54329/trove_test'
+          SUPABASE_LOCAL: 'true'
+          TEST_DATABASE_URL: 'postgresql://postgres:postgres@localhost:54322/postgres'
+      - name: Stop Supabase
+        if: always()
+        run: supabase stop
 
   build:
     name: Build
@@ -140,15 +146,11 @@ jobs:
           retention-days: 7
 
   # ── E2E: against local Supabase with seed data ───────────────────────────────
-  # Starts a full Supabase stack (Postgres + Auth + API), applies migrations,
-  # seeds data, builds the app against it, and runs the catalog/Phase 4 tests.
-  # This job proves that pages render real data from the DB.
+  # Runs on ubuntu-latest so Docker is available for supabase start.
+  # Proves that pages render real data from the seeded DB.
   e2e-supabase:
-    name: Playwright E2E (local Supabase + seed)
+    name: Playwright E2E (Supabase + seed)
     runs-on: ubuntu-latest
-    container:
-      image: mcr.microsoft.com/playwright:v1.65.2-noble
-      options: --user root  # Supabase CLI needs root to run Docker
     needs: build
     steps:
       - uses: actions/checkout@v4
@@ -157,32 +159,19 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      # Install the Supabase CLI
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
       - name: Install Supabase CLI
         run: npm install -g supabase
-      # Start local Supabase (requires Docker-in-Docker or host Docker socket)
-      - name: Check Supabase config exists
-        id: supabase-check
-        run: |
-          if [ -f "supabase/config.toml" ]; then
-            echo "has_config=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_config=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Start Supabase
-        if: steps.supabase-check.outputs.has_config == 'true'
+      - name: Start local Supabase
         run: supabase start
-        continue-on-error: true
-        id: supabase-start
-      - name: Apply migrations and seed
-        if: steps.supabase-start.outcome == 'success'
+      - name: Reset DB and seed
         run: |
-          supabase db push
+          supabase db reset --debug
           for f in supabase/seed/*.sql; do
-            psql postgresql://postgres:postgres@localhost:54322/postgres -f "$f"
+            psql postgresql://postgres:postgres@localhost:54322/postgres -f "$f" --quiet
           done
       - name: Build application against local Supabase
-        if: steps.supabase-start.outcome == 'success'
         run: npm run build
         env:
           NEXT_PUBLIC_SUPABASE_URL: 'http://localhost:54321'
@@ -190,8 +179,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hj04zWl196z2-SBc0'
           NEXT_PUBLIC_SITE_URL: 'http://localhost:3000'
           NEXT_PUBLIC_CDN_IMAGE_HOST: ''
-      - name: Run Phase 4 e2e tests with seed data
-        if: steps.supabase-start.outcome == 'success'
+      - name: Run Phase 4 e2e tests with real seed data
         run: npx playwright test tests/e2e/phase4.spec.ts --project=desktop --reporter=list
         env:
           NEXT_PUBLIC_SUPABASE_URL: 'http://localhost:54321'
@@ -201,13 +189,14 @@ jobs:
           NEXT_PUBLIC_CDN_IMAGE_HOST: ''
           CI: 'true'
       - name: Stop Supabase
-        if: always() && steps.supabase-check.outputs.has_config == 'true'
+        if: always()
         run: supabase stop
-        continue-on-error: true
-      - name: Skip notice (Supabase not available)
-        if: steps.supabase-start.outcome != 'success'
-        run: echo "Supabase local did not start (Docker unavailable in this environment) — skipping seed e2e."
       - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report-supabase
+          path: playwright-report/
+          retention-days: 7
         if: failure()
         with:
           name: playwright-report-supabase

@@ -1,96 +1,43 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
-import { cookies } from "next/headers";
-import { createServerClient } from "@supabase/ssr";
+import { requirePermission, ForbiddenError } from "@/server/services/admin-auth";
 
 export const metadata: Metadata = {
   title: { default: "Admin | Trove", template: "%s | Admin · Trove" },
 };
 
-const STAFF_ROLES = [
-  "super_admin",
-  "catalog_manager",
-  "fulfillment",
-  "support",
-  "finance",
-] as const;
-
 /**
- * Admin layout — server-side auth guard.
+ * Admin layout — fail-closed auth guard.
  *
- * Every admin route requires an authenticated user with a staff role.
- * Unauthenticated requests are redirected to /ar/login?redirect=/admin.
- * Authenticated but non-staff (customer) requests get a 403 response.
+ * Open access only when NODE_ENV !== 'production' AND DEMO_MODE === 'true'.
+ * In all other cases, the user must be authenticated with a staff role.
  *
- * The check uses the Supabase service role to bypass RLS and read
- * profiles.role directly — this cannot be forged by a client JWT.
+ * Uses requirePermission() from admin-auth.ts — the same helper every
+ * admin page, server action, and admin API route must call.
  */
 export default async function AdminLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-  // Demo mode: no Supabase configured.  Show admin without auth.
-  if (!supabaseUrl || !supabaseAnonKey) {
-    return (
-      <html lang="en" dir="ltr" suppressHydrationWarning>
-        <body className="min-h-screen bg-background text-foreground antialiased">
-          {children}
-        </body>
-      </html>
-    );
-  }
-
-  // 1. Get the current user from the anon-key client (cookie session).
-  const cookieStore = await cookies();
-  const anonClient = createServerClient(supabaseUrl, supabaseAnonKey, {
-    cookies: {
-      getAll() { return cookieStore.getAll(); },
-      setAll() { /* read-only here */ },
-    },
-  });
-
-  const { data: { user } } = await anonClient.auth.getUser();
-
-  if (!user) {
-    redirect("/ar/login?redirect=/admin");
-  }
-
-  // 2. Read the role from the profiles table using the service role
-  //    to guarantee we're reading the real value, not a client-forged JWT claim.
-  if (!serviceRoleKey) {
-    // Service role not configured — allow staff with a valid session
-    // but warn in the banner (handled by DemoBanner).
-  } else {
-    const { createClient } = await import("@supabase/supabase-js");
-    const adminClient = createClient(supabaseUrl, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
-
-    const { data: profile } = await adminClient
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .single();
-
-    const role = (profile as { role: string } | null)?.role ?? "";
-
-    if (!(STAFF_ROLES as readonly string[]).includes(role)) {
-      // Authenticated but not staff: return 403.
+  try {
+    // requirePermission() with no argument checks staff membership only.
+    // Individual pages call it again with a specific permission key.
+    await requirePermission();
+  } catch (err) {
+    if (err instanceof ForbiddenError) {
       return (
         <html lang="en" dir="ltr">
           <body style={{ fontFamily: "sans-serif", padding: "2rem" }}>
             <h1 style={{ color: "#dc2626" }}>403 — Forbidden</h1>
-            <p>You don&apos;t have permission to access the admin panel.</p>
+            <p>{err.message}</p>
+            <p>You need a staff account to access the admin panel.</p>
             <a href="/ar" style={{ color: "#d97706" }}>← Back to home</a>
           </body>
         </html>
       );
     }
+    // redirect() throws a special Next.js error — re-throw it.
+    throw err;
   }
 
   return (
