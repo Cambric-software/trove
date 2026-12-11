@@ -1,4 +1,4 @@
-name: CI
+﻿name: CI
 
 on:
   push:
@@ -51,15 +51,15 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ''
           NEXT_PUBLIC_CDN_IMAGE_HOST: ''
 
-  # ── SQL tests against a postgres:16 service container ────────────────────────
+  #  SQL tests against a postgres:16 service container 
   # The helpers.ts resetDb() function drops/recreates the public schema,
-  # applies all migrations in order, and seeds the data — no Supabase CLI
+  # applies all migrations in order, and seeds the data  no Supabase CLI
   # needed. This is fast (< 30 s) and mirrors exactly what supabase db reset
   # would do with the standard migration files.
-  # ── SQL tests against real local Supabase ───────────────────────────────────
+  #  SQL tests against real local Supabase 
   # Uses `supabase start` on ubuntu-latest (has Docker), applies all 36
   # migrations, runs the seed, then runs all 57 SQL tests.
-  # This job FAILS if Docker or Supabase can't start — no continue-on-error.
+  # This job FAILS if Docker or Supabase can't start  no continue-on-error.
   sql-tests:
     name: SQL Function Tests (Supabase)
     runs-on: ubuntu-latest
@@ -108,7 +108,7 @@ jobs:
           NEXT_PUBLIC_SITE_URL: 'http://localhost:3000'
           NEXT_PUBLIC_CDN_IMAGE_HOST: ''
 
-  # ── E2E: demo mode (no DB) ────────────────────────────────────────────────────
+  #  E2E: demo mode (no DB) 
   e2e:
     name: Playwright E2E (demo mode)
     runs-on: ubuntu-latest
@@ -145,7 +145,7 @@ jobs:
           path: playwright-report/
           retention-days: 7
 
-  # ── E2E: against local Supabase with seed data ───────────────────────────────
+  #  E2E: against local Supabase with seed data 
   # Runs on ubuntu-latest so Docker is available for supabase start.
   # Proves that pages render real data from the seeded DB.
   e2e-supabase:
